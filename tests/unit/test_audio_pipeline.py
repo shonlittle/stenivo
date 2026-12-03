@@ -11,6 +11,7 @@ from stenivo.audio.segmenter import SegmenterConfig
 from stenivo.audio.types import (
     AudioEvent,
     LevelEvent,
+    PartialEvent,
     SourceState,
     StatusEvent,
     Utterance,
@@ -202,3 +203,26 @@ def test_overruns_raise_a_warning_once_per_increase() -> None:
     h.source.overruns = 5
     h.run(1)
     assert [w for w in h.warnings() if w[0] == "overrun"] == [("overrun", True)] * 2
+
+
+def test_partial_speech_is_shared_at_the_interim_interval() -> None:
+    config = PipelineConfig(
+        segmenter=CFG.segmenter, partial_interval_seconds=0.5, partial_max_seconds=2.0
+    )
+    h = Harness(config=config)
+    h.source.push(np.concatenate([tone(3.0), silence(1.2)]))
+    h.run()
+    partials = [e.utterance for e in h.events if isinstance(e, PartialEvent)]
+    durations = [p.duration_ms for p in partials]
+    assert 3 <= len(partials) <= 5  # every ~0.5 s, stopping once speech exceeds 2 s
+    assert durations == sorted(durations)
+    assert max(durations) <= 2000
+    assert all(p.start_ms == partials[0].start_ms for p in partials)
+    assert len(h.utterances()) == 1
+
+
+def test_partials_off_by_default() -> None:
+    h = Harness()
+    h.source.push(np.concatenate([tone(3.0), silence(1.2)]))
+    h.run()
+    assert not any(isinstance(e, PartialEvent) for e in h.events)

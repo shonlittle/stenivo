@@ -28,6 +28,7 @@ from stenivo.audio.sources import DeviceSource, Source
 from stenivo.audio.types import (
     AudioEvent,
     LevelEvent,
+    StatusEvent,
     UtteranceEvent,
     WarningEvent,
 )
@@ -97,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
             elif isinstance(event, WarningEvent):
                 state = "WARNING" if event.active else "cleared"
                 print(f"\n  {state} [{event.source.value}] {event.code}: {event.message}")
-            elif event.message:
+            elif isinstance(event, StatusEvent) and event.message:
                 print(f"\n  {event.source.value}: {event.state.value} — {event.message}")
 
     save_dir: Path | None = args.save

@@ -28,6 +28,7 @@ from stenivo.audio.types import (
     AudioEvent,
     Chunk,
     LevelEvent,
+    PartialEvent,
     Samples,
     SourceState,
     StatusEvent,
@@ -58,6 +59,9 @@ class PipelineConfig:
     retry_interval_seconds: float = 2.0
     mic_silence_permission_seconds: float = 2.0
     level_interval_seconds: float = 0.1
+    # Interim text: share in-progress speech this often (0 = off), up to this length.
+    partial_interval_seconds: float = 0.0
+    partial_max_seconds: float = 20.0
 
 
 class ActivityTracker:
@@ -107,6 +111,7 @@ class SourcePipeline:
         self._zero_samples = 0
         self._warnings: set[WarningCode] = set()
         self._reported_overruns = 0
+        self._last_partial = -float("inf")
 
     # ------------------------------------------------------------ commands
 
@@ -196,6 +201,19 @@ class SourcePipeline:
         self._offset += len(samples)
         if utterance is not None:
             self._emit(UtteranceEvent(utterance))
+            self._last_partial = now
+        else:
+            self._maybe_partial(now)
+
+    def _maybe_partial(self, now: float) -> None:
+        interval = self._cfg.partial_interval_seconds
+        if interval <= 0 or not self._segmenter.has_speech or now - self._last_partial < interval:
+            return
+        partial = self._segmenter.peek()
+        if partial is None or partial.duration_ms > self._cfg.partial_max_seconds * 1000:
+            return
+        self._last_partial = now
+        self._emit(PartialEvent(partial))
 
     def _is_echo(self, now: float) -> bool:
         """Mic audio while the other side is talking is speaker bleed (IA's echo gate)."""

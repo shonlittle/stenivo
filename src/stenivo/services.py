@@ -12,6 +12,8 @@ from stenivo.storage.meetings import MeetingRepository
 from stenivo.storage.retention import RetentionService
 from stenivo.storage.settings_store import SettingsStore
 from stenivo.storage.templates import TemplateRepository
+from stenivo.storage.transcripts import TranscriptRepository
+from stenivo.transcription.whisper import WhisperModelManager
 
 
 @dataclass(frozen=True)
@@ -23,6 +25,8 @@ class Services:
     credentials: Credentials
     retention: RetentionService
     audio_backend: AudioBackend
+    transcripts: TranscriptRepository
+    whisper: WhisperModelManager
 
     @classmethod
     async def start(
@@ -47,6 +51,8 @@ class Services:
             credentials=Credentials(secret_store, env),
             retention=RetentionService(db, env.data_dir, settings, meetings),
             audio_backend=audio_backend or SoundDeviceBackend(),
+            transcripts=TranscriptRepository(db),
+            whisper=WhisperModelManager(env.data_dir / "models", env.whisper_model),
         )
 
     async def stop(self) -> None:

@@ -59,6 +59,7 @@ scripts/dev.sh            # backend (--reload) + Vite on http://127.0.0.1:5173
 scripts/start.sh          # build UI if stale, serve everything on :8765
 uv run stenivo-audio-check --list            # input devices
 uv run stenivo-audio-check --mode virtual    # try capture: levels + utterance timings
+uv run stenivo-transcribe-check --prepare    # download Whisper once, then live transcription
 uv run pytest             # unit + integration (no network)
 uv run pytest -m slow     # real local Whisper on fixtures
 uv run pytest -m live     # real external APIs — manual only, never in CI

@@ -99,6 +99,19 @@ This lists input devices, records for 15 seconds and shows live levels and
 detected speech for each source. Nothing is transcribed or sent anywhere; add
 `--save DIR` to keep the audio as FLAC files.
 
+### Speech model (local transcription)
+
+Transcription runs on your Mac with Whisper. The model (about 140 MB for
+`base`) is downloaded once, only when you ask: from **Settings ▸
+Transcription** (once the UI lands) or with
+
+```bash
+uv run stenivo-transcribe-check --prepare --mode virtual --seconds 30
+```
+
+which then transcribes live speech in the terminal. Nothing is saved or sent
+anywhere by this check.
+
 ### Microphone permission
 
 macOS asks for microphone access the first time you record. While running
