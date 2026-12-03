@@ -76,6 +76,8 @@ class Settings(BaseSettings):
     notes_min_new_words: int = Field(default=150, ge=0)
 
     # --- Audio --------------------------------------------------------------
+    # "synthetic" replaces devices with generated speech-like audio (demos, e2e tests).
+    audio_backend: Literal["device", "synthetic"] = "device"
     system_device_hint: str = "blackhole"
     sample_rate: int = 16000
     silence_rms: float = Field(default=0.01, gt=0)

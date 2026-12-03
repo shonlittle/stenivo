@@ -1,0 +1,226 @@
+import { useQuery } from '@tanstack/react-query'
+import { RefreshCw } from 'lucide-react'
+import { type FormEvent, useState } from 'react'
+import { useNavigate } from 'react-router'
+
+import { ConsentDialog } from '../components/ConsentDialog'
+import { ModelGate } from '../components/ModelGate'
+import { getAppInfo } from '../lib/api'
+import { createMeeting, getDevices, sessionAction } from '../lib/meetings'
+import { MEETING_TYPES, type MeetingType, type RecordingMode } from '../lib/types'
+
+const MODES: { value: RecordingMode; label: string; hint: string }[] = [
+  { value: 'virtual', label: 'Virtual meeting', hint: 'Your microphone and the call audio' },
+  { value: 'in_person', label: 'In person', hint: 'Microphone only' },
+  { value: 'system_only', label: 'System audio', hint: 'Webinars, talks, videos' },
+]
+
+const field = 'w-full rounded-md border border-border bg-surface px-3 py-2 text-sm'
+
+export function NewMeetingPage() {
+  const navigate = useNavigate()
+  const [title, setTitle] = useState('')
+  const [meetingType, setMeetingType] = useState<MeetingType>('general')
+  const [mode, setMode] = useState<RecordingMode>('virtual')
+  const [participants, setParticipants] = useState('')
+  // null = use the suggested device; a string is the user's explicit choice.
+  const [micChoice, setMic] = useState<string | null>(null)
+  const [systemChoice, setSystem] = useState<string | null>(null)
+  const [consentOpen, setConsentOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [refresh, setRefresh] = useState(0)
+
+  const devices = useQuery({
+    queryKey: ['devices', refresh],
+    queryFn: () => getDevices(refresh > 0),
+  })
+  const info = useQuery({ queryKey: ['app-info'], queryFn: getAppInfo })
+
+  const mic = micChoice ?? devices.data?.default_mic ?? ''
+  const system = systemChoice ?? devices.data?.suggested_system ?? ''
+
+  const needsMic = mode !== 'system_only'
+  const needsSystem = mode !== 'in_person'
+
+  const begin = async () => {
+    setConsentOpen(false)
+    setBusy(true)
+    setError(null)
+    try {
+      const meeting = await createMeeting({
+        title: title.trim() || undefined,
+        meeting_type: meetingType,
+        mode,
+        participants: participants
+          .split(',')
+          .map((p) => p.trim())
+          .filter(Boolean)
+          .map((display_name) => ({ display_name })),
+      })
+      try {
+        await sessionAction(meeting.id, 'start', {
+          mic_device: needsMic && mic ? mic : undefined,
+          system_device: needsSystem && system ? system : undefined,
+        })
+        void navigate(`/meetings/${meeting.id}/live`)
+      } catch (e) {
+        // The meeting exists as a draft; let the user fix the problem there.
+        void navigate(`/meetings/${meeting.id}/live`, { state: { error: (e as Error).message } })
+      }
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    setConsentOpen(true)
+  }
+
+  const deviceOptions = devices.data?.devices ?? []
+
+  return (
+    <section className="mx-auto max-w-xl">
+      <h1 className="text-xl font-semibold tracking-tight">New meeting</h1>
+      <p className="mt-1 text-sm text-muted">Nothing is recorded until you press Start.</p>
+
+      <form onSubmit={submit} className="mt-6 space-y-5">
+        <label className="block space-y-1.5">
+          <span className="text-sm font-medium">Title</span>
+          <input
+            className={field}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Optional — a dated title is used otherwise"
+            maxLength={200}
+          />
+        </label>
+
+        <fieldset className="space-y-1.5">
+          <legend className="text-sm font-medium">What are you recording?</legend>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {MODES.map((m) => (
+              <label
+                key={m.value}
+                className={`cursor-pointer rounded-md border px-3 py-2 text-sm ${
+                  mode === m.value ? 'border-accent bg-accent-soft' : 'border-border bg-surface'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="mode"
+                  value={m.value}
+                  checked={mode === m.value}
+                  onChange={() => setMode(m.value)}
+                  className="sr-only"
+                />
+                <span className="font-medium">{m.label}</span>
+                <span className="block text-xs text-muted">{m.hint}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          {needsMic && (
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium">Microphone</span>
+              <select className={field} value={mic} onChange={(e) => setMic(e.target.value)}>
+                <option value="">Choose…</option>
+                {deviceOptions.map((d) => (
+                  <option key={d.index} value={d.name}>
+                    {d.name}
+                    {d.is_default ? ' (default)' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {needsSystem && (
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium">System audio</span>
+              <select className={field} value={system} onChange={(e) => setSystem(e.target.value)}>
+                <option value="">Choose…</option>
+                {deviceOptions.map((d) => (
+                  <option key={d.index} value={d.name}>
+                    {d.name}
+                    {d.suggested_for_system ? ' (recommended)' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+        <div className="flex items-center justify-between text-xs text-muted">
+          <span>
+            {devices.isError
+              ? `Could not list devices: ${devices.error.message}`
+              : needsSystem && !devices.data?.suggested_system
+                ? 'System audio needs BlackHole — see the README.'
+                : ''}
+          </span>
+          <button
+            type="button"
+            onClick={() => setRefresh((n) => n + 1)}
+            className="inline-flex items-center gap-1 hover:text-text"
+          >
+            <RefreshCw aria-hidden className="size-3.5" /> Refresh devices
+          </button>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="block space-y-1.5">
+            <span className="text-sm font-medium">Type</span>
+            <select
+              className={field}
+              value={meetingType}
+              onChange={(e) => setMeetingType(e.target.value as MeetingType)}
+            >
+              {MEETING_TYPES.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block space-y-1.5">
+            <span className="text-sm font-medium">Participants</span>
+            <input
+              className={field}
+              value={participants}
+              onChange={(e) => setParticipants(e.target.value)}
+              placeholder="Optional, comma-separated"
+            />
+          </label>
+        </div>
+
+        <ModelGate enabled={info.data?.processing.transcription_provider === 'local'} />
+
+        {error && (
+          <p role="alert" className="text-sm text-recording">
+            {error}
+          </p>
+        )}
+
+        <button
+          type="submit"
+          disabled={busy}
+          className="inline-flex items-center gap-2 rounded-md bg-recording px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+        >
+          <span aria-hidden className="size-2 rounded-full bg-white" />
+          {busy ? 'Starting…' : 'Start recording'}
+        </button>
+      </form>
+
+      <ConsentDialog
+        open={consentOpen}
+        localTranscription={info.data?.processing.transcription_is_local ?? true}
+        onConfirm={() => void begin()}
+        onCancel={() => setConsentOpen(false)}
+      />
+    </section>
+  )
+}

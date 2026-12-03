@@ -355,8 +355,10 @@ REST (`/api`, JSON, Pydantic models, token header):
 | GET | `/devices` | input devices, default + hint matches |
 | GET/POST | `/meetings` | list (search `q`, filter type/date, sort, paginate) / create |
 | GET/PATCH/DELETE | `/meetings/{id}` | detail / edit title, type, participants / delete |
-| POST | `/meetings/{id}/session/{start,pause,resume,stop}` | lifecycle |
-| POST | `/meetings/{id}/session/finalize` | retry/force finalisation |
+| GET | `/session` | which meeting is recording (global indicator) |
+| GET | `/meetings/{id}/session` | status, elapsed time, sources, allowed actions |
+| POST | `/meetings/{id}/session/{start,pause,resume,stop}` | lifecycle (start takes optional devices) |
+| POST | `/meetings/{id}/session/finish` | finish an interrupted / failed meeting |
 | GET | `/meetings/{id}/transcript` | paginated segments |
 | GET/PATCH | `/meetings/{id}/notes`, `/notes/{note_id}` | AI notes; user edits lock items |
 | PUT | `/meetings/{id}/manual-notes` | user notes (debounced autosave) |
@@ -367,11 +369,16 @@ REST (`/api`, JSON, Pydantic models, token header):
 | GET | `/templates` | template list (Phase 1: General only) |
 | GET | `/health` | readiness incl. model loaded, permissions |
 
-WebSocket `/ws/meetings/{id}`: server → client events
-`session.state`, `audio.level`, `source.status`, `transcript.interim`,
-`transcript.final`, `notes.delta`, `notes.status`, `warning`, `error`;
-each event has a monotonic `seq` so the client can resync via REST after
-reconnect.
+WebSocket `/api/meetings/{id}/events`: server → client events `hello`
+(snapshot), `session.state`, `audio.level`, `source.status`, `audio.warning`,
+`transcript.interim | final | gap`, `transcription.status`, `ping`, `resync`
+(and `notes.*` from M5). Each event has a monotonic `seq` within the server
+process; every `hello` sets the client's baseline and the client then fetches
+transcript lines newer than the last one it has, so reconnects and backend
+restarts lose nothing. Browsers can't set WebSocket headers, so the session
+token is sent as the subprotocol pair `["stenivo", token]` (never in the URL)
+and the Origin must be a loopback host. A client that falls too far behind
+loses only level updates; otherwise it receives `resync` and reconnects.
 
 ## 11. Frontend
 

@@ -179,3 +179,31 @@ class ArraySource:
         block = self._samples[self._pos : self._pos + self._block]
         self._pos += self._block
         return Chunk(samples=block, captured_at=self._time())
+
+
+class SyntheticSource(ArraySource):
+    """Endless, speech-like bursts in real time: demos and end-to-end tests
+    without microphones (``STENIVO_AUDIO_BACKEND=synthetic``)."""
+
+    def __init__(
+        self,
+        kind: AudioSource,
+        *,
+        talk_seconds: float = 1.6,
+        pause_seconds: float = 1.6,
+        offset_seconds: float = 0.0,
+        frequency: float = 220.0,
+    ) -> None:
+        n_talk = round(talk_seconds * SAMPLE_RATE)
+        n_pause = round(pause_seconds * SAMPLE_RATE)
+        t = np.arange(n_talk) / SAMPLE_RATE
+        burst = (0.2 * np.sin(2 * np.pi * frequency * t)).astype(np.float32)
+        lead = np.zeros(round(offset_seconds * SAMPLE_RATE), dtype=np.float32)
+        self._cycle = np.concatenate([burst, np.zeros(n_pause, dtype=np.float32)])
+        super().__init__(kind, np.concatenate([lead, self._cycle]), realtime=True, name="Synthetic")
+
+    def read(self, timeout: float) -> Chunk | None:
+        if self.exhausted:
+            self._samples = np.concatenate([self._samples[self._pos :], self._cycle])
+            self._pos = 0
+        return super().read(timeout)

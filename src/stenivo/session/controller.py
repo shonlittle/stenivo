@@ -1,0 +1,457 @@
+"""The session controller: the only code that starts, pauses and stops recording.
+
+It owns at most one live session. Every status change is written to the
+database *before* the side effect (opening devices, stopping capture), so a
+crash at any point leaves the meeting in a state startup recovery can fix.
+Audio events arrive on capture threads and are bridged onto the event loop.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Protocol
+
+from stenivo.audio.backend import AudioBackend
+from stenivo.audio.clock import MeetingClock
+from stenivo.audio.devices import list_devices
+from stenivo.audio.engine import (
+    MODE_SOURCES,
+    CaptureEngine,
+    CaptureError,
+    DeviceSelection,
+    pipeline_config,
+    validate_selection,
+)
+from stenivo.audio.recorder import FlacRecorder
+from stenivo.audio.sources import DeviceSource, Source, SyntheticSource
+from stenivo.audio.types import (
+    AudioEvent,
+    LevelEvent,
+    SourceState,
+    StatusEvent,
+    WarningEvent,
+)
+from stenivo.config import Settings
+from stenivo.domain.enums import AudioSource, MeetingStatus, RecordingMode
+from stenivo.domain.session import (
+    SessionSnapshot,
+    SourceView,
+    SourceWarning,
+    StartRequest,
+    TranscriptionView,
+    allowed_actions,
+)
+from stenivo.domain.user_settings import UserSettings
+from stenivo.session.hub import EventHub
+from stenivo.storage.errors import ConflictError
+from stenivo.storage.sessions import SessionStore
+from stenivo.storage.settings_store import SettingsStore
+from stenivo.storage.transcripts import TranscriptRepository
+from stenivo.transcription.base import (
+    Transcriber,
+    TranscriptEvent,
+    TranscriptionStatus,
+)
+from stenivo.transcription.fake import FakeTranscriber
+from stenivo.transcription.service import TranscriptionConfig, TranscriptionService
+from stenivo.transcription.whisper import WhisperModelManager, WhisperTranscriber
+
+logger = logging.getLogger(__name__)
+
+HEARTBEAT_SECONDS = 5.0
+
+
+class SessionError(ConflictError):
+    """A session request that can't be carried out now (shown to the user)."""
+
+
+class SourceFactory(Protocol):
+    def __call__(self, kind: AudioSource, device_name: str) -> Source: ...
+
+
+@dataclass
+class _SourceLive:
+    state: str = SourceState.STARTING.value
+    device_name: str | None = None
+    warnings: dict[str, str] = field(default_factory=dict[str, str])
+
+
+@dataclass
+class _Active:
+    meeting_id: str
+    mode: RecordingMode
+    engine: CaptureEngine
+    transcription: TranscriptionService
+    transcriber: Transcriber
+    recorder: FlacRecorder | None
+    span_id: int
+    sources: dict[AudioSource, _SourceLive]
+    transcription_state: str = "ok"
+    transcription_message: str | None = None
+    paused_since: float | None = None
+    paused_ms: int = 0
+    heartbeat: asyncio.Task[None] | None = None
+
+
+class SessionController:
+    def __init__(
+        self,
+        *,
+        env: Settings,
+        store: SessionStore,
+        settings: SettingsStore,
+        transcripts: TranscriptRepository,
+        whisper: WhisperModelManager,
+        audio_backend: AudioBackend,
+        hub: EventHub,
+        data_dir: Path,
+        source_factory: SourceFactory | None = None,
+        transcriber_factory: Callable[[UserSettings], Transcriber] | None = None,
+        transcription_config: TranscriptionConfig | None = None,
+    ) -> None:
+        self._env = env
+        self._store = store
+        self._settings = settings
+        self._transcripts = transcripts
+        self._whisper = whisper
+        self._backend = audio_backend
+        self._hub = hub
+        self._data_dir = data_dir
+        self._source_factory = source_factory or self._default_source
+        self._transcriber_factory = transcriber_factory
+        self._transcription_config = transcription_config
+        self._active: _Active | None = None
+        self._lock = asyncio.Lock()
+
+    # ------------------------------------------------------------- queries
+
+    @property
+    def active_meeting_id(self) -> str | None:
+        return self._active.meeting_id if self._active else None
+
+    async def snapshot(self, meeting_id: str) -> SessionSnapshot:
+        status, mode, duration_ms = await self._store.status(meeting_id)
+        active = self._active if self._active and self._active.meeting_id == meeting_id else None
+        if active is None:
+            return SessionSnapshot(
+                meeting_id=meeting_id,
+                status=status,
+                mode=mode,
+                live=False,
+                elapsed_ms=duration_ms,
+                allowed_actions=allowed_actions(status),
+                seq=self._hub.seq,
+            )
+        return SessionSnapshot(
+            meeting_id=meeting_id,
+            status=status,
+            mode=mode,
+            live=True,
+            elapsed_ms=active.engine.clock.ms(),
+            allowed_actions=allowed_actions(status),
+            sources=[
+                SourceView(
+                    source=kind.value,
+                    state=live.state,
+                    device_name=live.device_name,
+                    warnings=[
+                        SourceWarning(code=c, message=msg) for c, msg in live.warnings.items()
+                    ],
+                )
+                for kind, live in active.sources.items()
+            ],
+            transcription=TranscriptionView(
+                provider=active.transcriber.name,
+                is_local=active.transcriber.is_local,
+                state="degraded" if active.transcription_state == "degraded" else "ok",
+                message=active.transcription_message,
+            ),
+            seq=self._hub.seq,
+        )
+
+    # ------------------------------------------------------------ commands
+
+    async def start(self, meeting_id: str, request: StartRequest) -> SessionSnapshot:
+        async with self._lock:
+            if self._active is not None:
+                if self._active.meeting_id == meeting_id:
+                    return await self.snapshot(meeting_id)
+                raise SessionError("Another meeting is already recording. Stop it first.")
+            status, mode_value, duration_ms = await self._store.status(meeting_id)
+            if status not in (MeetingStatus.DRAFT, MeetingStatus.INTERRUPTED):
+                raise SessionError(f"Cannot start recording a meeting that is {status.value}")
+            mode = RecordingMode(mode_value)
+            user = (await self._settings.get()).values
+
+            selection = await asyncio.to_thread(self._resolve_devices, mode, request, user)
+            transcriber = await self._make_transcriber(user)
+            sources = {
+                kind: self._source_factory(kind, selection.for_source(kind) or "")
+                for kind in MODE_SOURCES[mode]
+            }
+            clock = MeetingClock(offset_ms=duration_ms)
+            recorder = FlacRecorder(self._data_dir, meeting_id) if user.keep_raw_audio else None
+            loop = asyncio.get_running_loop()
+            live_sources = {
+                kind: _SourceLive(device_name=sources[kind].device_name) for kind in sources
+            }
+
+            async def publish(event: TranscriptEvent) -> None:
+                self._on_transcript_event(meeting_id, event)
+
+            service = TranscriptionService(
+                meeting_id,
+                mode,
+                transcriber,
+                self._transcripts,
+                publish,
+                self._transcription_config or TranscriptionConfig(),
+            )
+
+            def emit(event: AudioEvent) -> None:  # capture threads
+                service.submit(event)
+                if isinstance(event, LevelEvent | StatusEvent | WarningEvent):
+                    with contextlib.suppress(RuntimeError):  # loop closed at shutdown
+                        loop.call_soon_threadsafe(self._on_audio_event, meeting_id, event)
+
+            echo_gate = request.echo_gate_seconds
+            if echo_gate is None:
+                echo_gate = user.echo_gate_seconds
+            engine = CaptureEngine(
+                sources,
+                emit,
+                pipeline_config(self._env, echo_gate_seconds=echo_gate),
+                clock=clock,
+                on_audio=recorder.write if recorder else None,
+            )
+
+            # Persist first, then open devices; roll back if they fail.
+            now = datetime.now(UTC)
+            await self._store.transition(meeting_id, "start")
+            await self._store.mark_started(meeting_id, now)
+            span_id = await self._store.open_span(meeting_id, now)
+            await self._transcripts.mark_provider(
+                meeting_id, name=transcriber.name, is_local=transcriber.is_local
+            )
+            await service.start()
+            active = _Active(
+                meeting_id=meeting_id,
+                mode=mode,
+                engine=engine,
+                transcription=service,
+                transcriber=transcriber,
+                recorder=recorder,
+                span_id=span_id,
+                sources=live_sources,
+            )
+            # Registered before devices open, so their first status events land.
+            self._active = active
+            try:
+                await asyncio.to_thread(engine.start)
+            except CaptureError as exc:
+                self._active = None
+                await service.drain()
+                await self._store.close_span(span_id, datetime.now(UTC), 0)
+                await self._store.revert_start(meeting_id, status)
+                raise SessionError(str(exc)) from exc
+            active.heartbeat = asyncio.create_task(self._heartbeat(active))
+            logger.info("Recording started", extra={"meeting_id": meeting_id, "mode": mode.value})
+            return await self._publish_state(meeting_id)
+
+    async def pause(self, meeting_id: str) -> SessionSnapshot:
+        async with self._lock:
+            active = self._require_active(meeting_id)
+            await self._store.transition(meeting_id, "pause")
+            active.engine.pause()
+            active.paused_since = time.monotonic()
+            await self._store.save_duration(meeting_id, active.engine.clock.ms())
+            return await self._publish_state(meeting_id)
+
+    async def resume(self, meeting_id: str) -> SessionSnapshot:
+        async with self._lock:
+            active = self._require_active(meeting_id)
+            await self._store.transition(meeting_id, "resume")
+            active.engine.resume()
+            if active.paused_since is not None:
+                active.paused_ms += round((time.monotonic() - active.paused_since) * 1000)
+                active.paused_since = None
+            return await self._publish_state(meeting_id)
+
+    async def stop(self, meeting_id: str) -> SessionSnapshot:
+        async with self._lock:
+            active = self._require_active(meeting_id)
+            await self._store.transition(meeting_id, "stop")
+            await self._publish_state(meeting_id)
+            try:
+                await self._wind_down(active)
+            except Exception:
+                logger.exception("Finalizing failed", extra={"meeting_id": meeting_id})
+                await self._store.transition(meeting_id, "fail")
+                return await self._publish_state(meeting_id)
+            await self._store.transition(meeting_id, "complete", ended_at=datetime.now(UTC))
+            logger.info("Recording stopped", extra={"meeting_id": meeting_id})
+            return await self._publish_state(meeting_id)
+
+    async def finish(self, meeting_id: str) -> SessionSnapshot:
+        """Finish an interrupted (or failed) meeting without recording more."""
+        async with self._lock:
+            if self._active is not None and self._active.meeting_id == meeting_id:
+                raise SessionError("Stop the recording first")
+            await self._store.transition(meeting_id, "finish")
+            await self._publish_state(meeting_id)
+            # Post-meeting processing (summary, consolidation) arrives in M6.
+            await self._store.transition(meeting_id, "complete", ended_at=datetime.now(UTC))
+            return await self._publish_state(meeting_id)
+
+    async def shutdown(self) -> None:
+        """App exit: keep everything captured, leave the meeting resumable."""
+        async with self._lock:
+            active = self._active
+            if active is None:
+                return
+            meeting_id = active.meeting_id
+            await self._wind_down(active)
+            await self._store.mark_interrupted(meeting_id)
+            logger.info("Recording interrupted by shutdown", extra={"meeting_id": meeting_id})
+
+    # ------------------------------------------------------------- helpers
+
+    async def _wind_down(self, active: _Active) -> None:
+        """Stop capture, transcribe what's left, save files and timing."""
+        if active.heartbeat is not None:
+            active.heartbeat.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await active.heartbeat
+        try:
+            await asyncio.to_thread(active.engine.stop)
+            await active.transcription.drain()
+            if active.paused_since is not None:
+                active.paused_ms += round((time.monotonic() - active.paused_since) * 1000)
+            now = datetime.now(UTC)
+            await self._store.close_span(active.span_id, now, active.paused_ms)
+            await self._store.save_duration(active.meeting_id, active.engine.clock.ms())
+            if active.recorder is not None:
+                files = active.recorder.close()
+                user = (await self._settings.get()).values
+                await self._store.add_audio_files(
+                    active.meeting_id, files, user.audio_retention_days
+                )
+        finally:
+            self._active = None
+
+    def _require_active(self, meeting_id: str) -> _Active:
+        active = self._active
+        if active is None or active.meeting_id != meeting_id:
+            raise SessionError("This meeting is not recording")
+        return active
+
+    def _resolve_devices(
+        self, mode: RecordingMode, request: StartRequest, user: UserSettings
+    ) -> DeviceSelection:
+        if self._env.audio_backend == "synthetic":
+            return DeviceSelection(mic="Synthetic mic", system="Synthetic system")
+        mic = request.mic_device or user.mic_device_name
+        system = request.system_device or user.system_device_name
+        if (mic is None and AudioSource.MIC in MODE_SOURCES[mode]) or (
+            system is None and AudioSource.SYSTEM in MODE_SOURCES[mode]
+        ):
+            listing = list_devices(self._backend, user.system_device_hint)
+            mic = mic or listing.default_mic
+            system = system or listing.suggested_system
+        selection = DeviceSelection(mic=mic, system=system)
+        try:
+            validate_selection(mode, selection)
+        except CaptureError as exc:
+            raise SessionError(str(exc)) from exc
+        return selection
+
+    def _default_source(self, kind: AudioSource, device_name: str) -> Source:
+        if self._env.audio_backend == "synthetic":
+            offset = 0.0 if kind is AudioSource.SYSTEM else 1.6
+            return SyntheticSource(kind, offset_seconds=offset)
+        return DeviceSource(self._backend, kind, device_name)
+
+    async def _make_transcriber(self, user: UserSettings) -> Transcriber:
+        if self._transcriber_factory is not None:
+            return self._transcriber_factory(user)
+        if user.stt_provider == "fake":
+            return FakeTranscriber()
+        if user.stt_provider == "cloud":
+            raise SessionError("Cloud transcription is not available yet")
+        if not await asyncio.to_thread(self._whisper.load_if_downloaded):
+            raise SessionError(
+                "The speech model is not downloaded yet. Download it before recording."
+            )
+        return WhisperTranscriber(self._whisper)
+
+    async def _heartbeat(self, active: _Active) -> None:
+        """Keep the saved duration fresh so a crash loses at most a few seconds."""
+        while True:
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+            try:
+                await self._store.save_duration(active.meeting_id, active.engine.clock.ms())
+            except Exception:
+                logger.exception("Heartbeat failed")
+
+    async def _publish_state(self, meeting_id: str) -> SessionSnapshot:
+        snapshot = await self.snapshot(meeting_id)
+        self._hub.publish(
+            meeting_id, {"type": "session.state", "snapshot": snapshot.model_dump(mode="json")}
+        )
+        return snapshot
+
+    # ------------------------------------------------- event-loop callbacks
+
+    def _on_audio_event(
+        self, meeting_id: str, event: LevelEvent | StatusEvent | WarningEvent
+    ) -> None:
+        active = self._active
+        if active is None or active.meeting_id != meeting_id:
+            return
+        source = event.source
+        live = active.sources.setdefault(source, _SourceLive())
+        payload: dict[str, Any]
+        if isinstance(event, LevelEvent):
+            payload = {
+                "type": "audio.level",
+                "source": source.value,
+                "level": round(event.level, 3),
+                "peak": round(event.peak, 3),
+            }
+        elif isinstance(event, StatusEvent):
+            live.state = event.state.value
+            live.device_name = event.device_name or live.device_name
+            payload = {
+                "type": "source.status",
+                "source": source.value,
+                "state": event.state.value,
+                "device_name": live.device_name,
+                "message": event.message,
+            }
+        else:
+            if event.active:
+                live.warnings[event.code] = event.message
+            else:
+                live.warnings.pop(event.code, None)
+            payload = {
+                "type": "audio.warning",
+                "source": source.value,
+                "code": event.code,
+                "message": event.message,
+                "active": event.active,
+            }
+        self._hub.publish(meeting_id, payload)
+
+    def _on_transcript_event(self, meeting_id: str, event: TranscriptEvent) -> None:
+        active = self._active
+        if isinstance(event, TranscriptionStatus) and active and active.meeting_id == meeting_id:
+            active.transcription_state = event.state
+            active.transcription_message = event.message
+        self._hub.publish(meeting_id, event.model_dump(mode="json"))

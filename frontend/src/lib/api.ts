@@ -40,15 +40,28 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     let message = `${response.status} ${response.statusText}`.trim()
     try {
       const body: unknown = await response.json()
-      if (body && typeof body === 'object' && 'detail' in body && typeof body.detail === 'string') {
-        message = body.detail
+      if (body && typeof body === 'object' && 'detail' in body) {
+        message = describeDetail(body.detail) ?? message
       }
     } catch {
       // Non-JSON error body: keep the status line.
     }
     throw new ApiError(response.status, message)
   }
+  if (response.status === 204) return undefined as T
   return (await response.json()) as T
+}
+
+/** FastAPI errors: a string, or a list of validation errors. */
+function describeDetail(detail: unknown): string | undefined {
+  if (typeof detail === 'string') return detail
+  if (Array.isArray(detail) && detail.length > 0) {
+    const first: unknown = detail[0]
+    if (first && typeof first === 'object' && 'msg' in first && typeof first.msg === 'string') {
+      return first.msg
+    }
+  }
+  return undefined
 }
 
 export interface ProcessingInfo {

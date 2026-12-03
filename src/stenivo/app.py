@@ -16,13 +16,14 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from stenivo import __version__
-from stenivo.api.routes import devices, meetings, system, templates, transcription
+from stenivo.api.routes import devices, meetings, session, system, templates, transcription
 from stenivo.api.routes import settings as settings_routes
 from stenivo.api.security import ALLOWED_HOSTS, TokenAuthMiddleware
 from stenivo.audio.backend import AudioBackend
 from stenivo.config import Settings, ensure_data_dirs
+from stenivo.domain.session import InvalidTransitionError
 from stenivo.secrets import SecretStore, SecretStoreError
-from stenivo.services import Services
+from stenivo.services import Overrides, Services
 from stenivo.storage.errors import ConflictError, InvalidReferenceError, NotFoundError
 
 logger = logging.getLogger(__name__)
@@ -57,13 +58,14 @@ def create_app(
     *,
     secret_store: SecretStore | None = None,
     audio_backend: AudioBackend | None = None,
+    overrides: Overrides | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         ensure_data_dirs(settings)
-        services = await Services.start(settings, secret_store, audio_backend)
+        services = await Services.start(settings, secret_store, audio_backend, overrides)
         app.state.services = services
         retention = asyncio.create_task(services.retention.run_forever(), name="retention")
         logger.info("Stenivo started", extra={"version": __version__})
@@ -98,6 +100,7 @@ def create_app(
         templates.router,
         devices.router,
         transcription.router,
+        session.router,
     ):
         app.include_router(router)
     _install_error_handlers(app)
@@ -114,6 +117,7 @@ def _install_error_handlers(app: FastAPI) -> None:
 
     app.add_exception_handler(NotFoundError, handler(404))
     app.add_exception_handler(ConflictError, handler(409))
+    app.add_exception_handler(InvalidTransitionError, handler(409))
     app.add_exception_handler(InvalidReferenceError, handler(422))
     app.add_exception_handler(SecretStoreError, handler(503))
 
