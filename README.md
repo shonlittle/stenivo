@@ -89,6 +89,16 @@ until then, set `ANTHROPIC_API_KEY` in a local `.env` (see `.env.example`).
 If Stenivo hears no system audio for 20 seconds after you start, it shows a
 banner explaining what to check.
 
+### Checking your audio setup
+
+```bash
+uv run stenivo-audio-check --mode virtual --seconds 15
+```
+
+This lists input devices, records for 15 seconds and shows live levels and
+detected speech for each source. Nothing is transcribed or sent anywhere; add
+`--save DIR` to keep the audio as FLAC files.
+
 ### Microphone permission
 
 macOS asks for microphone access the first time you record. While running

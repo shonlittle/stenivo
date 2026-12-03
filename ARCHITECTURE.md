@@ -81,12 +81,17 @@ src/stenivo/
   domain/                 # pure Pydantic models & enums (no I/O)
     meeting.py transcript.py notes.py template.py session.py
   audio/
-    devices.py            # enumerate, hint matching, hot-plug refresh      (from IA)
-    capture.py            # AudioCapture: InputStream → bounded queue        (from IA)
-    segmenter.py          # UtteranceSegmenter + timestamps                  (from IA)
-    pipeline.py           # SourcePipeline: level, echo gate, watchdog       (from IA live_listener)
-    sources.py            # AudioSource protocol; SoundDeviceSource, TapHelperSource (1.5), FileSource (tests)
-    recorder.py           # optional raw-audio retention (FLAC per source)
+    types.py              # Chunk, Utterance, Level/Status/Warning/Utterance events
+    backend.py            # AudioBackend seam over sounddevice (lazy PortAudio load)
+    devices.py            # enumerate, hint matching, select by name          (from IA)
+    capture.py            # AudioCapture: callback → bounded queue, downmix, resample (from IA)
+    segmenter.py          # UtteranceSegmenter + timestamps + pre-roll        (from IA)
+    levels.py clock.py    # RMS/meter levels; pause-aware meeting clock
+    pipeline.py           # SourcePipeline: levels, echo gate, watchdogs, device-loss recovery (from IA live_listener)
+    sources.py            # Source protocol; DeviceSource, ArraySource (tests/demos); TapHelperSource (1.5)
+    engine.py             # CaptureEngine: sources per mode, start/pause/resume/stop (drains)
+    recorder.py           # optional raw-audio retention (FLAC per source, 0600)
+  tools/audio_check.py    # `stenivo-audio-check` CLI for trying devices
   transcription/
     base.py               # TranscriptionProvider protocol, TranscriptEvent
     faster_whisper.py     # local provider                                    (from IA Transcriber)

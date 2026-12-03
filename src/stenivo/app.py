@@ -16,9 +16,10 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from stenivo import __version__
-from stenivo.api.routes import meetings, system, templates
+from stenivo.api.routes import devices, meetings, system, templates
 from stenivo.api.routes import settings as settings_routes
 from stenivo.api.security import ALLOWED_HOSTS, TokenAuthMiddleware
+from stenivo.audio.backend import AudioBackend
 from stenivo.config import Settings, ensure_data_dirs
 from stenivo.secrets import SecretStore, SecretStoreError
 from stenivo.services import Services
@@ -52,14 +53,17 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
 
 def create_app(
-    settings: Settings | None = None, *, secret_store: SecretStore | None = None
+    settings: Settings | None = None,
+    *,
+    secret_store: SecretStore | None = None,
+    audio_backend: AudioBackend | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         ensure_data_dirs(settings)
-        services = await Services.start(settings, secret_store)
+        services = await Services.start(settings, secret_store, audio_backend)
         app.state.services = services
         retention = asyncio.create_task(services.retention.run_forever(), name="retention")
         logger.info("Stenivo started", extra={"version": __version__})
@@ -87,7 +91,13 @@ def create_app(
     app.add_middleware(TokenAuthMiddleware, token=settings.session_token.get_secret_value())
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
 
-    for router in (system.router, meetings.router, settings_routes.router, templates.router):
+    for router in (
+        system.router,
+        meetings.router,
+        settings_routes.router,
+        templates.router,
+        devices.router,
+    ):
         app.include_router(router)
     _install_error_handlers(app)
     _mount_frontend(app, settings)
