@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from stenivo.audio.backend import AudioBackend, SoundDeviceBackend
 from stenivo.config import Settings
 from stenivo.secrets import Credentials, KeychainSecretStore, MemorySecretStore, SecretStore
 from stenivo.storage.db import Database
@@ -21,9 +22,15 @@ class Services:
     settings: SettingsStore
     credentials: Credentials
     retention: RetentionService
+    audio_backend: AudioBackend
 
     @classmethod
-    async def start(cls, env: Settings, secret_store: SecretStore | None = None) -> Services:
+    async def start(
+        cls,
+        env: Settings,
+        secret_store: SecretStore | None = None,
+        audio_backend: AudioBackend | None = None,
+    ) -> Services:
         db = await Database.open(env.data_dir)
         templates = TemplateRepository(db)
         await templates.sync_builtins()
@@ -39,6 +46,7 @@ class Services:
             settings=settings,
             credentials=Credentials(secret_store, env),
             retention=RetentionService(db, env.data_dir, settings, meetings),
+            audio_backend=audio_backend or SoundDeviceBackend(),
         )
 
     async def stop(self) -> None:

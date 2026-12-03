@@ -10,9 +10,8 @@ permissions:
 
 jobs:
   backend:
-    # Ubuntu while the backend has no macOS-only dependencies; switch to
-    # macos-latest when audio capture (M2) lands.
-    runs-on: ubuntu-latest
+    # macOS: the target platform, and the audio stack's PortAudio build.
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.0.0
@@ -24,6 +23,7 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run pyright
       - run: uv run pytest --cov --cov-report=term-missing
+      - run: uv run pytest -m slow  # long-meeting soak test
 
   frontend:
     runs-on: ubuntu-latest

@@ -4,7 +4,8 @@
 >
 > **Current state:** Architecture approved 2026-12-03 with all recommended
 > options (D1–D5, D7–D9). D6 (cloud STT vendor) is still open and only blocks M3b.
-> M0 complete (PR #1). M1 complete on branch `m1-persistence` (not yet committed); M2 next.
+> M0 (PR #1) and M1 (PR #2) merged. M2 complete on branch `m2-audio-capture`
+> (not yet committed); M3 next.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -76,7 +77,7 @@ API: `/api/meetings` (+ `/{id}`, `/manual-notes`, `/transcript`),
 116 backend tests, 96 % coverage. Status `ready` was dropped: meetings go
 `draft → recording` directly.
 
-### M2 — Audio capture engine (ported from IA) ☐
+### M2 — Audio capture engine (ported from IA) ☑
 Tasks: `devices.py` (enumeration, BlackHole hint, hot-plug refresh),
 `capture.py` (bounded queue, status flags), `segmenter.py` (+timestamps),
 `pipeline.py` (level meter, echo gate, watchdog, device-loss detect & retry),
@@ -88,6 +89,19 @@ re-plugging resumes automatically; 2-hour synthetic run keeps RSS flat.
 Tests: segmenter (silence, max length, min length, timestamps across pauses),
 echo gate, watchdog timing (fake clock), device-loss state machine with a fake
 backend, level computation, FileSource-driven pipeline.
+Delivered: `stenivo.audio` (backend seam, devices, bounded capture with
+downmix and 16 kHz resampling fallback, segmenter with timestamps and
+pre-roll, level meter, pause-aware meeting clock, per-source pipeline with
+echo gate, system-audio watchdog, mic-permission heuristic, device-loss
+detection and automatic re-open, capture engine that drains on stop, FLAC
+recorder), `GET /api/devices[?refresh=true]`, `stenivo-audio-check` CLI.
+Verified on this Mac: system-only (speech into BlackHole → 2 utterances,
+correct timing), in-person (mic opens, live signal, no permission warning) and
+virtual (both sources together). Physically unplugging a device was not tried;
+the loss/recovery path is covered with a fake backend. Soak: 2 h synthetic
+meeting through a pipeline, memory flat (slow test, run in CI). 164 tests.
+Backend CI now runs on macOS. Nothing in M2 records yet without the session
+controller (M4); raw-audio retention is wired but off by default.
 
 ### M3 — Real-time transcription ☐
 Tasks: provider protocol, faster-whisper provider (model download on first
@@ -185,3 +199,4 @@ MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile compa
 | 2026-12-03 | Interview Assistant analysed; architecture, plan, docs drafted for review. |
 | 2026-12-03 | Architecture approved (D6 open). M0 implemented and verified locally. |
 | 2026-12-03 | M0 pushed as PR #1. M1 (persistence, search, settings, credentials, retention) implemented. |
+| 2026-12-03 | PR #1 and #2 merged; `main` protected. M2 (audio capture engine) implemented and checked on real devices. |
