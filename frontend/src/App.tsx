@@ -1,6 +1,8 @@
 import { Navigate, Route, Routes } from 'react-router'
 
 import { AppShell } from './components/AppShell'
+import { MeetingPage } from './pages/MeetingPage'
+import { NewMeetingPage } from './pages/NewMeetingPage'
 import { Placeholder } from './pages/Placeholder'
 
 export function App() {
@@ -8,16 +10,9 @@ export function App() {
     <Routes>
       <Route element={<AppShell />}>
         <Route index element={<Navigate to="/meetings/new" replace />} />
-        <Route
-          path="meetings/new"
-          element={
-            <Placeholder
-              title="New Meeting"
-              description="Choose a recording mode and audio devices, then start recording."
-              milestone="M4"
-            />
-          }
-        />
+        <Route path="meetings/new" element={<NewMeetingPage />} />
+        <Route path="meetings/:id/live" element={<MeetingPage />} />
+        <Route path="meetings/:id" element={<MeetingPage />} />
         <Route
           path="meetings"
           element={

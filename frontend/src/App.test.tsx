@@ -5,16 +5,19 @@ import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 
 import { App } from './App'
+import { APP_INFO, DEVICES, mockApi } from './test/api'
 
-const info = {
-  name: 'Stenivo',
-  version: '0.1.0',
-  processing: {
-    transcription_provider: 'local',
-    transcription_is_local: true,
-    llm_provider: 'anthropic',
-    llm_is_local: false,
+const ROUTES = {
+  'GET /info': APP_INFO,
+  'GET /devices': DEVICES,
+  'GET /transcription': {
+    provider: 'faster-whisper',
+    is_local: true,
+    model: 'base',
+    state: 'ready',
+    message: null,
   },
+  'GET /session': { meeting_id: null },
 }
 
 function renderApp(path = '/') {
@@ -30,25 +33,24 @@ function renderApp(path = '/') {
 
 describe('App shell', () => {
   it('shows main navigation and lands on New Meeting', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(info))
+    mockApi(ROUTES)
     renderApp()
-
     const nav = screen.getByRole('navigation', { name: 'Main' })
     for (const label of ['New Meeting', 'Meeting History', 'Templates', 'Settings']) {
       expect(nav).toHaveTextContent(label)
     }
-    expect(screen.getByRole('heading', { name: 'New Meeting' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'New meeting' })).toBeInTheDocument()
   })
 
   it('navigates between sections', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(info))
+    mockApi(ROUTES)
     renderApp()
     await userEvent.click(screen.getByRole('link', { name: 'Settings' }))
     expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument()
   })
 
   it('labels local and external processing', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(info))
+    mockApi(ROUTES)
     renderApp()
     expect(await screen.findByTitle('Processed on this Mac')).toHaveTextContent(
       'Transcription: Local',
@@ -60,13 +62,21 @@ describe('App shell', () => {
 
   it('shows a clear error when the backend is down', async () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
-    renderApp()
+    renderApp('/settings')
     expect(await screen.findByRole('alert')).toHaveTextContent('Cannot reach the Stenivo backend')
   })
 
+  it('shows a persistent recording indicator while a meeting records', async () => {
+    mockApi({ ...ROUTES, 'GET /session': { meeting_id: 'abc' } })
+    renderApp('/settings')
+    const link = await screen.findByRole('link', { name: /recording/i })
+    expect(link).toHaveAttribute('href', '/meetings/abc/live')
+    expect(document.title).toBe('● REC — Stenivo')
+  })
+
   it('toggles the theme', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(info))
-    renderApp()
+    mockApi(ROUTES)
+    renderApp('/settings')
     await userEvent.click(screen.getByRole('button', { name: /system theme/i }))
     await userEvent.click(screen.getByRole('button', { name: /light theme/i }))
     expect(document.documentElement).toHaveClass('dark')

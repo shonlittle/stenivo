@@ -1,0 +1,92 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router'
+import { describe, expect, it } from 'vitest'
+
+import { APP_INFO, DEVICES, mockApi } from '../test/api'
+import { NewMeetingPage } from './NewMeetingPage'
+
+function renderPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/meetings/new']}>
+        <Routes>
+          <Route path="/meetings/new" element={<NewMeetingPage />} />
+          <Route path="/meetings/:id/live" element={<p>live page</p>} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+const READY = {
+  provider: 'faster-whisper',
+  is_local: true,
+  model: 'base',
+  state: 'ready',
+  message: null,
+}
+
+describe('NewMeetingPage', () => {
+  it('creates and starts a meeting only after the consent reminder', async () => {
+    const { calls } = mockApi({
+      'GET /info': APP_INFO,
+      'GET /devices': DEVICES,
+      'GET /transcription': READY,
+      'POST /meetings': { id: 'm1' },
+      'POST /meetings/m1/session/start': { status: 'recording' },
+    })
+    renderPage()
+    await screen.findByDisplayValue('Built-in Mic (default)')
+    await userEvent.type(screen.getByLabelText('Title'), 'Planning')
+    await userEvent.type(screen.getByLabelText('Participants'), 'Ana, Ben')
+    await userEvent.click(screen.getByRole('button', { name: 'Start recording' }))
+
+    const dialog = screen.getByRole('dialog', { name: 'Before you record' })
+    const confirm = screen.getAllByRole('button', { name: 'Start recording' }).at(-1)!
+    expect(confirm).toBeDisabled()
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+    expect(dialog).toHaveTextContent('transcribed on this Mac')
+
+    await userEvent.click(screen.getByLabelText(/participants know/i))
+    await userEvent.click(confirm)
+
+    expect(await screen.findByText('live page')).toBeInTheDocument()
+    const create = calls.find((c) => c.method === 'POST' && c.url === '/api/meetings')
+    expect(create?.body).toEqual({
+      title: 'Planning',
+      meeting_type: 'general',
+      mode: 'virtual',
+      participants: [{ display_name: 'Ana' }, { display_name: 'Ben' }],
+    })
+    const start = calls.find((c) => c.url.endsWith('/session/start'))
+    expect(start?.body).toEqual({ mic_device: 'Built-in Mic', system_device: 'BlackHole 2ch' })
+  })
+
+  it('asks only for the devices the mode needs', async () => {
+    mockApi({ 'GET /info': APP_INFO, 'GET /devices': DEVICES, 'GET /transcription': READY })
+    renderPage()
+    await screen.findByLabelText('System audio')
+    await userEvent.click(screen.getByText('In person'))
+    expect(screen.queryByLabelText('System audio')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Microphone')).toBeInTheDocument()
+    await userEvent.click(screen.getByText('System audio', { selector: 'span' }))
+    expect(screen.queryByLabelText('Microphone')).not.toBeInTheDocument()
+  })
+
+  it('offers the speech model download when it is missing', async () => {
+    const { calls } = mockApi({
+      'GET /info': APP_INFO,
+      'GET /devices': DEVICES,
+      'GET /transcription': { ...READY, state: 'missing' },
+      'POST /transcription/prepare': { ...READY, state: 'downloading' },
+    })
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: /download speech model/i }))
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === '/api/transcription/prepare')).toBe(true),
+    )
+  })
+})

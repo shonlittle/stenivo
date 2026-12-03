@@ -2,6 +2,7 @@ import { History, LayoutTemplate, Mic, Settings } from 'lucide-react'
 import { NavLink, Outlet } from 'react-router'
 
 import { ProcessingBadges } from './ProcessingBadges'
+import { RecordingIndicator } from './RecordingIndicator'
 import { ThemeToggle } from './ThemeToggle'
 
 const NAV = [
@@ -38,6 +39,7 @@ export function AppShell() {
             </NavLink>
           ))}
         </nav>
+        <RecordingIndicator />
         <div className="border-t border-border p-2">
           <ThemeToggle />
         </div>

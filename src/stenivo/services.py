@@ -2,18 +2,36 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from stenivo.audio.backend import AudioBackend, SoundDeviceBackend
 from stenivo.config import Settings
+from stenivo.domain.user_settings import UserSettings
 from stenivo.secrets import Credentials, KeychainSecretStore, MemorySecretStore, SecretStore
+from stenivo.session.controller import SessionController, SourceFactory
+from stenivo.session.hub import EventHub
 from stenivo.storage.db import Database
 from stenivo.storage.meetings import MeetingRepository
 from stenivo.storage.retention import RetentionService
+from stenivo.storage.sessions import SessionStore
 from stenivo.storage.settings_store import SettingsStore
 from stenivo.storage.templates import TemplateRepository
 from stenivo.storage.transcripts import TranscriptRepository
+from stenivo.transcription.base import Transcriber
+from stenivo.transcription.service import TranscriptionConfig
 from stenivo.transcription.whisper import WhisperModelManager
+
+
+@dataclass(frozen=True)
+class Overrides:
+    """Test and demo seams; production leaves everything ``None``."""
+
+    secret_store: SecretStore | None = None
+    audio_backend: AudioBackend | None = None
+    source_factory: SourceFactory | None = None
+    transcriber_factory: Callable[[UserSettings], Transcriber] | None = None
+    transcription_config: TranscriptionConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -27,6 +45,10 @@ class Services:
     audio_backend: AudioBackend
     transcripts: TranscriptRepository
     whisper: WhisperModelManager
+    hub: EventHub
+    session_store: SessionStore
+    sessions: SessionController
+    recovered: tuple[str, ...]  # meetings found interrupted at startup
 
     @classmethod
     async def start(
@@ -34,15 +56,38 @@ class Services:
         env: Settings,
         secret_store: SecretStore | None = None,
         audio_backend: AudioBackend | None = None,
+        overrides: Overrides | None = None,
     ) -> Services:
+        o = overrides or Overrides()
+        secret_store = secret_store or o.secret_store
+        audio_backend = audio_backend or o.audio_backend or SoundDeviceBackend()
+
         db = await Database.open(env.data_dir)
         templates = TemplateRepository(db)
         await templates.sync_builtins()
+        session_store = SessionStore(db)
+        recovered = await session_store.recover_interrupted()
         meetings = MeetingRepository(db, env.data_dir)
         settings = SettingsStore(db, env)
         if secret_store is None:
             use_memory = env.secret_store == "memory"  # noqa: S105 - store name, not a secret
             secret_store = MemorySecretStore() if use_memory else KeychainSecretStore()
+        transcripts = TranscriptRepository(db)
+        whisper = WhisperModelManager(env.data_dir / "models", env.whisper_model)
+        hub = EventHub()
+        sessions = SessionController(
+            env=env,
+            store=session_store,
+            settings=settings,
+            transcripts=transcripts,
+            whisper=whisper,
+            audio_backend=audio_backend,
+            hub=hub,
+            data_dir=env.data_dir,
+            source_factory=o.source_factory,
+            transcriber_factory=o.transcriber_factory,
+            transcription_config=o.transcription_config,
+        )
         return cls(
             db=db,
             meetings=meetings,
@@ -50,10 +95,15 @@ class Services:
             settings=settings,
             credentials=Credentials(secret_store, env),
             retention=RetentionService(db, env.data_dir, settings, meetings),
-            audio_backend=audio_backend or SoundDeviceBackend(),
-            transcripts=TranscriptRepository(db),
-            whisper=WhisperModelManager(env.data_dir / "models", env.whisper_model),
+            audio_backend=audio_backend,
+            transcripts=transcripts,
+            whisper=whisper,
+            hub=hub,
+            session_store=session_store,
+            sessions=sessions,
+            recovered=tuple(recovered),
         )
 
     async def stop(self) -> None:
+        await self.sessions.shutdown()
         await self.db.close()

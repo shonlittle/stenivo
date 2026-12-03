@@ -7,8 +7,9 @@ and in-person meetings, transcribes them in real time, and builds organised
 notes — decisions, action items, open questions, risks — while you focus on
 the conversation. No bot joins your call.
 
-> **Project status:** early development. The foundation (milestone M0) is in
-> place; recording, transcription and notes are not built yet. See
+> **Project status:** early development. Recording, live local transcription
+> and the live meeting screen work; AI notes, meeting history and settings
+> screens are next (see [PLAN.md](PLAN.md)). See
 > [PLAN.md](PLAN.md) and [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Features (Phase 1 scope)
@@ -111,6 +112,15 @@ uv run stenivo-transcribe-check --prepare --mode virtual --seconds 30
 
 which then transcribes live speech in the terminal. Nothing is saved or sent
 anywhere by this check.
+
+### Trying the UI without microphones
+
+```bash
+STENIVO_AUDIO_BACKEND=synthetic STENIVO_STT_PROVIDER=fake ./scripts/dev.sh
+```
+
+Generated audio and a stand-in transcriber, so you can click through a whole
+meeting without speaking or downloading a model.
 
 ### Microphone permission
 

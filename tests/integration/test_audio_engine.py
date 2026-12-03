@@ -133,10 +133,14 @@ def test_engine_pause_resume_controls_clock() -> None:
     paused_at = engine.clock.seconds()
     time.sleep(0.3)
     assert engine.clock.seconds() == pytest.approx(paused_at)
+    resumed_at = time.monotonic()
     engine.resume()
     time.sleep(0.1)
     engine.stop()
-    assert engine.clock.seconds() == pytest.approx(0.3, abs=0.1)
+    ran = time.monotonic() - resumed_at
+    # Only the time since resume counts; the 0.3 s pause does not. Bounds come
+    # from measured wall time, so a slow CI runner can't break the test.
+    assert paused_at < engine.clock.seconds() <= paused_at + ran + 0.02
 
 
 def test_engine_start_failure_releases_started_sources() -> None:

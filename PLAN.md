@@ -4,8 +4,8 @@
 >
 > **Current state:** Architecture approved 2026-12-03 with all recommended
 > options (D1–D5, D7–D9). D6 (cloud STT vendor) is still open and only blocks M3b.
-> M0–M2 merged (PRs #1–#3). M3 complete on branch `m3-transcription` (not yet
-> committed); M3b waits for D6; M4 next.
+> M0–M2 merged (PRs #1–#3); M3 in PR #4. M4 complete on branch
+> `m4-live-session` (stacked on M3, not yet committed); M3b waits for D6; M5 next.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -125,7 +125,7 @@ correct timestamps). The backlog is kept in memory (bounded) instead of an
 on-disk spool. 197 tests incl. real-Whisper (slow; skipped when the model is
 not downloaded, e.g. in CI). M3b (cloud provider) still waits for D6.
 
-### M4 — Session lifecycle & live screen ☐
+### M4 — Session lifecycle & live screen ☑
 Tasks: `SessionController` FSM, recording spans, WebSocket channel with `seq`
 + resync, startup recovery of interrupted meetings, consent reminder, app
 layout/nav, New Meeting flow (mode, devices, title, type), Active Meeting screen
@@ -137,6 +137,25 @@ as interrupted with transcript intact and offers resume/finalise.
 Tests: FSM transition table (incl. illegal transitions), recovery,
 WS reconnect/resync, Vitest for controls & transcript list, Playwright happy path
 with fake audio + fake STT.
+Delivered: `domain/session.py` (transition table), `SessionStore`
+(compare-and-set status changes, spans, durations, crash recovery),
+`SessionController` (one live session; persist-then-act; device/model checks;
+5 s duration heartbeat; shutdown leaves the meeting resumable), `EventHub`
+(seq-numbered fan-out; slow clients lose only level updates, else resync),
+session REST + WebSocket (token as subprotocol, Origin check),
+`STENIVO_AUDIO_BACKEND=synthetic` for demos/e2e. UI: New Meeting (mode,
+devices, type, participants, speech-model download, consent reminder), live
+meeting screen (editable title, REC badge, timer, meters, controls,
+interrupted/degraded/device banners, transcript with interim lines and
+jump-to-live, autosaved notes, resizable panes, tabs under 720 px), global
+REC indicator + window title. Verified in the browser, including a real
+backend restart mid-recording (meeting became interrupted, then resumed with
+the timeline continuing). Two bugs found that way and fixed: source status
+lost at start, and events ignored after a backend restart (seq baseline now
+resets on every `hello`). Tests: 237 backend (+2 slow), 39 frontend, 1 Playwright e2e
+(runs in CI on macOS with the installed Chrome). Meeting detail reuses the
+live screen until M7; "finish" completes directly until M6 adds post-meeting
+processing.
 
 ### M5 — Incremental AI notes ☐ (M5a can start after M1)
 Tasks: `LLMProvider` + Anthropic implementation (`messages.parse`, Pydantic
@@ -178,6 +197,7 @@ stop → find in history → export → delete.
 
 ### M8 — Hardening & packaging ☐
 Tasks: 3-hour soak test (memory, CPU, latency), sleep/wake handling,
+collapse the sidebar on narrow windows (beside a video call it takes ~40 %),
 error-copy review, accessibility pass, pywebview shell (always-on-top toggle,
 recording indicator in title), Info.plist usage strings, docs refresh.
 Acceptance: soak test within budgets (documented); app launches from one
@@ -211,3 +231,4 @@ MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile compa
 | 2026-12-03 | M0 pushed as PR #1. M1 (persistence, search, settings, credentials, retention) implemented. |
 | 2026-12-03 | PR #1 and #2 merged; `main` protected. M2 (audio capture engine) implemented and checked on real devices. |
 | 2026-12-03 | PR #3 merged. M3 (local real-time transcription) implemented; Whisper base model downloaded with approval and verified live. |
+| 2026-12-03 | M3 CI formatting fix pushed. M4 (session lifecycle, live meeting UI) implemented and checked in the browser and Playwright. |
