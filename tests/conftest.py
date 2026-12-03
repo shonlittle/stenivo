@@ -9,6 +9,8 @@ import pytest
 
 from stenivo.app import create_app
 from stenivo.config import Settings
+from stenivo.secrets import MemorySecretStore
+from stenivo.services import Services
 
 TEST_TOKEN = "test-session-token-0123456789"
 
@@ -39,12 +41,27 @@ def settings(tmp_path: Path, frontend_dist: Path) -> Settings:
         data_dir=tmp_path / "data",
         frontend_dist=frontend_dist,
         session_token=TEST_TOKEN,  # pyright: ignore[reportArgumentType]
+        secret_store="memory",
     )
 
 
 @pytest.fixture
-async def client(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
-    app = create_app(settings)
+def secret_store() -> MemorySecretStore:
+    return MemorySecretStore()
+
+
+@pytest.fixture
+async def services(settings: Settings, secret_store: MemorySecretStore) -> AsyncIterator[Services]:
+    started = await Services.start(settings, secret_store)
+    yield started
+    await started.stop()
+
+
+@pytest.fixture
+async def client(
+    settings: Settings, secret_store: MemorySecretStore
+) -> AsyncIterator[httpx.AsyncClient]:
+    app = create_app(settings, secret_store=secret_store)
     transport = httpx.ASGITransport(app=app)
     async with (
         app.router.lifespan_context(app),

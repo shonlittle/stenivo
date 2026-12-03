@@ -34,6 +34,14 @@ _STANDARD_ATTRS = frozenset(
 )
 
 _log_content = False
+# Secrets learned at runtime (e.g. a key saved in Settings); redacted everywhere.
+_registered: set[str] = set()
+
+
+def register_secret(value: str) -> None:
+    """Redact ``value`` from all future log records."""
+    if len(value) >= 6:
+        _registered.add(value)
 
 
 def redact(text: str, secrets: Iterable[str] = ()) -> str:
@@ -66,16 +74,17 @@ class RedactionFilter(logging.Filter):
         self._secrets = [s for s in secrets if s]
 
     def filter(self, record: logging.LogRecord) -> bool:
-        record.msg = redact(record.getMessage(), self._secrets)
+        secrets = [*self._secrets, *_registered]
+        record.msg = redact(record.getMessage(), secrets)
         record.args = None
         if record.exc_info and not record.exc_text:
             record.exc_text = logging.Formatter().formatException(record.exc_info)
         if record.exc_text:
-            record.exc_text = redact(record.exc_text, self._secrets)
+            record.exc_text = redact(record.exc_text, secrets)
         record.exc_info = None
         for key, value in list(vars(record).items()):
             if key not in _STANDARD_ATTRS and isinstance(value, str):
-                setattr(record, key, redact(value, self._secrets))
+                setattr(record, key, redact(value, secrets))
         return True
 
 

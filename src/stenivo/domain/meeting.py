@@ -1,0 +1,144 @@
+"""Meeting models exchanged between the API and storage."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from enum import StrEnum
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from stenivo.domain.enums import MeetingStatus, MeetingType, RecordingMode
+
+Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+OptionalText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+
+MAX_PARTICIPANTS = 100
+MAX_MANUAL_NOTES_CHARS = 200_000
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+
+class ParticipantIn(_Model):
+    display_name: Name
+    email: OptionalText | None = None
+    role: OptionalText | None = None
+
+
+class Participant(ParticipantIn):
+    id: int
+
+
+class MeetingCreate(_Model):
+    title: Title | None = None  # server generates a dated default
+    meeting_type: MeetingType = MeetingType.GENERAL
+    mode: RecordingMode = RecordingMode.VIRTUAL
+    template_id: str | None = None  # defaults to the user's default template
+    language: Annotated[str, StringConstraints(pattern=r"^[a-z]{2,3}(-[A-Z]{2})?$")] = "en"
+    participants: list[ParticipantIn] = Field(default=[], max_length=MAX_PARTICIPANTS)
+
+
+class MeetingUpdate(_Model):
+    """Fields a user may edit. Status changes go through the session controller."""
+
+    title: Title | None = None
+    meeting_type: MeetingType | None = None
+    mode: RecordingMode | None = None
+    template_id: str | None = None
+    participants: list[ParticipantIn] | None = Field(default=None, max_length=MAX_PARTICIPANTS)
+
+
+class MeetingListItem(_Model):
+    id: str
+    title: str
+    meeting_type: MeetingType
+    mode: RecordingMode
+    status: MeetingStatus
+    created_at: datetime
+    started_at: datetime | None
+    ended_at: datetime | None
+    duration_ms: int
+    participants: list[str]
+    summary_preview: str | None
+
+
+class MeetingCounts(_Model):
+    transcript_segments: int = 0
+    notes: int = 0
+    action_items: int = 0
+
+
+class MeetingDetail(_Model):
+    id: str
+    title: str
+    meeting_type: MeetingType
+    mode: RecordingMode
+    status: MeetingStatus
+    template_id: str | None
+    language: str
+    created_at: datetime
+    updated_at: datetime
+    started_at: datetime | None
+    ended_at: datetime | None
+    duration_ms: int
+    participants: list[Participant]
+    summary_preview: str | None
+    manual_notes: str
+    transcription_provider: str | None
+    llm_provider: str | None
+    used_external_processing: bool
+    counts: MeetingCounts
+
+
+class SortField(StrEnum):
+    RELEVANCE = "relevance"  # only meaningful with a search query
+    CREATED_AT = "created_at"
+    STARTED_AT = "started_at"
+    TITLE = "title"
+    DURATION = "duration"
+
+
+class SortOrder(StrEnum):
+    ASC = "asc"
+    DESC = "desc"
+
+
+class MeetingQuery(_Model):
+    q: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] | None = None
+    meeting_type: MeetingType | None = None
+    status: MeetingStatus | None = None
+    date_from: datetime | None = None
+    date_to: datetime | None = None
+    sort: SortField | None = None  # default: relevance with q, else created_at
+    order: SortOrder = SortOrder.DESC
+    limit: int = Field(default=50, ge=1, le=200)
+    offset: int = Field(default=0, ge=0)
+
+
+class MeetingPage(_Model):
+    items: list[MeetingListItem]
+    total: int
+    limit: int
+    offset: int
+
+
+class ManualNotesUpdate(_Model):
+    body_md: str = Field(max_length=MAX_MANUAL_NOTES_CHARS)
+
+
+class TranscriptSegmentOut(_Model):
+    id: int
+    source: str
+    speaker_label: str
+    start_ms: int
+    end_ms: int
+    text: str
+    edited: bool
+
+
+class TranscriptPage(_Model):
+    items: list[TranscriptSegmentOut]
+    next_after_id: int | None

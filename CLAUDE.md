@@ -41,7 +41,10 @@ keep `PLAN.md` progress current.
 - Persist final transcript segments **before** broadcasting them.
 - State changes of a meeting go through `SessionController`; never set
   `meetings.status` directly elsewhere.
-- Every schema change needs an Alembic migration with a downgrade.
+- Every schema change needs an Alembic migration with a downgrade
+  (`uv run alembic revision --autogenerate -m "..."`, then review it; FTS5
+  objects are hand-written). `test_models_match_migrations` catches drift.
+- Tests never touch the real Keychain: use `MemorySecretStore` / the fixtures.
 - LLM calls: stable system prompt first (cache-friendly, no timestamps in it),
   record usage in `llm_calls`, map SDK errors to typed `ProviderError`s.
 - Model IDs come from settings; current IDs: `claude-opus-5-5` (default),

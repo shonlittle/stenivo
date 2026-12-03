@@ -1,0 +1,46 @@
+"""User settings and write-only provider credentials."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Body, HTTPException, Response, status
+
+from stenivo.api.deps import ServicesDep
+from stenivo.domain.user_settings import CredentialIn, CredentialStatus, SettingsView
+from stenivo.secrets import Provider
+
+router = APIRouter(prefix="/api/settings", tags=["settings"])
+
+
+@router.get("")
+async def get_settings(services: ServicesDep) -> SettingsView:
+    return await services.settings.get()
+
+
+@router.patch("")
+async def update_settings(
+    services: ServicesDep, body: Annotated[dict[str, Any], Body()]
+) -> SettingsView:
+    """Partial update. ``null`` resets a field to its default."""
+    try:
+        return await services.settings.update(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/credentials")
+async def credential_status(services: ServicesDep) -> list[CredentialStatus]:
+    return services.credentials.status()
+
+
+@router.put("/credentials/{provider}", status_code=status.HTTP_204_NO_CONTENT)
+async def set_credential(services: ServicesDep, provider: Provider, body: CredentialIn) -> Response:
+    services.credentials.set(provider, body.api_key)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete("/credentials/{provider}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_credential(services: ServicesDep, provider: Provider) -> Response:
+    services.credentials.delete(provider)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
