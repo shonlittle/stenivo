@@ -32,8 +32,10 @@ test('record, pause, resume and stop a meeting; transcript survives a reload', a
   // Reload mid-meeting: the socket reconnects and the transcript catches up.
   const linesBefore = await transcript.locator('li').count()
   await page.reload()
-  await expect(transcript.locator('li')).not.toHaveCount(0)
-  expect(await transcript.locator('li').count()).toBeGreaterThanOrEqual(linesBefore - 1)
+  // Interim lines (one per source) may vanish on reload; saved lines must not.
+  await expect
+    .poll(() => transcript.locator('li').count(), { timeout: 10_000 })
+    .toBeGreaterThanOrEqual(Math.max(1, linesBefore - 2))
 
   await page.getByRole('button', { name: 'Stop' }).click()
   await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 })

@@ -108,6 +108,7 @@ async def events(websocket: WebSocket, meeting_id: str) -> None:
         return
     subscription = services.hub.subscribe(meeting_id)
     await websocket.accept(subprotocol=WS_PROTOCOL)
+    receiver: asyncio.Task[None] | None = None
     try:
         await websocket.send_json(
             {"type": "hello", "seq": services.hub.seq, "snapshot": snapshot.model_dump(mode="json")}
@@ -122,12 +123,13 @@ async def events(websocket: WebSocket, meeting_id: str) -> None:
             await websocket.send_json(event)
             if event.get("type") == "resync":
                 break  # client fell too far behind; it reconnects and refetches
-        receiver.cancel()
-        with contextlib.suppress(asyncio.CancelledError, WebSocketDisconnect):
-            await receiver
     except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
+        if receiver is not None:
+            receiver.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await receiver
         services.hub.unsubscribe(subscription)
         with contextlib.suppress(RuntimeError):
             await websocket.close()
@@ -135,5 +137,6 @@ async def events(websocket: WebSocket, meeting_id: str) -> None:
 
 async def _drain_client(websocket: WebSocket) -> None:
     """Read (and ignore) client messages so a disconnect is noticed promptly."""
-    while True:
-        await websocket.receive_text()
+    with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+        while True:
+            await websocket.receive_text()

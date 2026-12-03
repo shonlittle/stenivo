@@ -12,7 +12,9 @@ const dataDir = mkdtempSync(join(tmpdir(), 'stenivo-e2e-'))
 export default defineConfig({
   testDir: './e2e',
   timeout: 60_000,
-  retries: process.env.CI ? 1 : 0,
+  // No retries: the server is shared and only one meeting records at a time,
+  // so a retry would start while the failed attempt is still recording.
+  retries: 0,
   reporter: process.env.CI ? 'github' : 'list',
   use: {
     baseURL: `http://127.0.0.1:${PORT}`,
