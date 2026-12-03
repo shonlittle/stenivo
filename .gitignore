@@ -1,0 +1,86 @@
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*.so
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pyright/
+.coverage
+.coverage.*
+htmlcov/
+.hypothesis/
+
+# ---------- Frontend ----------
+node_modules/
+frontend/dist/
+frontend/coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+.vite/
+
+# ---------- Native helper (Phase 1.5) ----------
+native/**/.build/
+*.xcuserstate
+xcuserdata/
+DerivedData/
+
+# ---------- Packaging ----------
+*.app
+*.dmg
+*.pkg
+
+# ---------- Credentials & environment ----------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+.anthropic-api-key
+credentials*.json
+secrets*.json
+
+# ---------- Private application data (never commit) ----------
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+recordings/
+exports/
+transcripts/
+*.wav
+*.flac
+*.m4a
+*.mp3
+*.ogg
+*.webm
+!tests/fixtures/audio/*.wav
+*.npy
+models/
+
+# ---------- Logs ----------
+*.log
+logs/
+
+# ---------- macOS / editors ----------
+.DS_Store
+.AppleDouble
+.LSOverride
+.vscode/
+.idea/
+*.swp
+*~
+
+# ---------- Claude Code local settings ----------
+.claude/settings.local.json
