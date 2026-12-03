@@ -57,6 +57,7 @@ def pipeline_config(
         ),
         no_audio_warning_seconds=settings.no_audio_warning_seconds,
         audio_lost_warning_seconds=settings.audio_lost_warning_seconds,
+        partial_interval_seconds=settings.interim_interval_seconds,
     )
 
 

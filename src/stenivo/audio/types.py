@@ -92,4 +92,11 @@ class UtteranceEvent:
     utterance: Utterance
 
 
-AudioEvent = LevelEvent | StatusEvent | WarningEvent | UtteranceEvent
+@dataclass(frozen=True)
+class PartialEvent:
+    """Speech so far in an utterance that has not ended yet (for interim text)."""
+
+    utterance: Utterance
+
+
+AudioEvent = LevelEvent | StatusEvent | WarningEvent | UtteranceEvent | PartialEvent

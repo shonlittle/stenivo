@@ -9,6 +9,7 @@ dependencies = [
     "aiosqlite>=0.22.1",
     "alembic>=1.20.1",
     "fastapi>=0.165.1",
+    "faster-whisper>=1.2.1",
     "keyring>=25.7.0",
     "numpy>=2.5.5",
     "platformdirs>=4.14.9",
@@ -24,6 +25,7 @@ dependencies = [
 [project.scripts]
 stenivo = "stenivo.main:run"
 stenivo-audio-check = "stenivo.tools.audio_check:main"
+stenivo-transcribe-check = "stenivo.tools.transcribe_check:main"
 
 [build-system]
 requires = ["hatchling"]

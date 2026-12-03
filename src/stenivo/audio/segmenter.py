@@ -78,6 +78,21 @@ class UtteranceSegmenter:
             return self.flush()
         return None
 
+    def peek(self) -> Utterance | None:
+        """The speech buffered so far, without ending the utterance."""
+        if not self._has_speech or not self._buffer:
+            return None
+        audio = np.concatenate(self._buffer)
+        speech_len = len(audio) - self._silence
+        if speech_len <= 0:
+            return None
+        return Utterance(
+            source=self.source,
+            start_ms=samples_to_ms(self._start),
+            end_ms=samples_to_ms(self._start + speech_len),
+            samples=audio[:speech_len],
+        )
+
     def flush(self) -> Utterance | None:
         """Emit whatever speech is buffered (trailing silence trimmed) and start over."""
         if not self._has_speech:

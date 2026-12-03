@@ -4,8 +4,8 @@
 >
 > **Current state:** Architecture approved 2026-12-03 with all recommended
 > options (D1–D5, D7–D9). D6 (cloud STT vendor) is still open and only blocks M3b.
-> M0 (PR #1) and M1 (PR #2) merged. M2 complete on branch `m2-audio-capture`
-> (not yet committed); M3 next.
+> M0–M2 merged (PRs #1–#3). M3 complete on branch `m3-transcription` (not yet
+> committed); M3b waits for D6; M4 next.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -103,7 +103,7 @@ meeting through a pipeline, memory flat (slow test, run in CI). 164 tests.
 Backend CI now runs on macOS. Nothing in M2 records yet without the session
 controller (M4); raw-audio retention is wired but off by default.
 
-### M3 — Real-time transcription ☐
+### M3 — Real-time transcription ☑ (M3b open)
 Tasks: provider protocol, faster-whisper provider (model download on first
 run with progress), interim-by-re-transcription, system-first prioritisation,
 hallucination filter, finals persisted before broadcast, retry/backoff and
@@ -114,6 +114,16 @@ pause on `base`; segments carry correct source, label, timestamps; killing the
 provider mid-meeting produces a visible gap marker and recovery, no crash.
 Tests: event mapping, ordering, persistence-before-broadcast, retry/backoff,
 spool bounds, WAV fixture → expected text (local model, marked `slow`).
+Delivered: `stenivo.transcription` (Transcriber protocol, faster-whisper
+provider with explicit model download, noise filter, fake provider,
+per-meeting service), partial-speech events from the audio pipeline,
+`TranscriptRepository` (segments, gap segments, provider/external marking),
+`GET /api/transcription`, `POST /api/transcription/prepare`,
+`stenivo-transcribe-check` CLI. Verified live on this Mac (speech into
+BlackHole → interim lines while speaking, finals 1.5 s after each sentence,
+correct timestamps). The backlog is kept in memory (bounded) instead of an
+on-disk spool. 197 tests incl. real-Whisper (slow; skipped when the model is
+not downloaded, e.g. in CI). M3b (cloud provider) still waits for D6.
 
 ### M4 — Session lifecycle & live screen ☐
 Tasks: `SessionController` FSM, recording spans, WebSocket channel with `seq`
@@ -200,3 +210,4 @@ MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile compa
 | 2026-12-03 | Architecture approved (D6 open). M0 implemented and verified locally. |
 | 2026-12-03 | M0 pushed as PR #1. M1 (persistence, search, settings, credentials, retention) implemented. |
 | 2026-12-03 | PR #1 and #2 merged; `main` protected. M2 (audio capture engine) implemented and checked on real devices. |
+| 2026-12-03 | PR #3 merged. M3 (local real-time transcription) implemented; Whisper base model downloaded with approval and verified live. |

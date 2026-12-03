@@ -92,12 +92,14 @@ src/stenivo/
     engine.py             # CaptureEngine: sources per mode, start/pause/resume/stop (drains)
     recorder.py           # optional raw-audio retention (FLAC per source, 0600)
   tools/audio_check.py    # `stenivo-audio-check` CLI for trying devices
+  tools/transcribe_check.py # `stenivo-transcribe-check`: live transcription without the app
   transcription/
-    base.py               # TranscriptionProvider protocol, TranscriptEvent
-    faster_whisper.py     # local provider                                    (from IA Transcriber)
-    streaming_cloud.py    # optional cloud provider (Phase 1, opt-in)
+    base.py               # Transcriber protocol, results, transcript events
+    whisper.py            # faster-whisper provider + model manager           (from IA Transcriber)
+    filters.py            # hallucination / noise filter                       (from IA)
     fake.py               # deterministic provider for tests/e2e
-    service.py            # per-meeting transcription orchestration, retry, backpressure
+    service.py            # per-meeting queue, interim, retry, gaps, persist-then-publish
+    (cloud.py)            # M3b, after the vendor decision (PLAN D6)
   llm/
     base.py               # LLMProvider protocol: parse(schema, system, messages)
     anthropic.py          # Anthropic implementation, error mapping         (_describe_error from IA)
@@ -170,31 +172,39 @@ device warm and avoids re-permission prompts). Stop = streams closed, queues
 ## 6. Transcription
 
 ```python
-class TranscriptionProvider(Protocol):
+class Transcriber(Protocol):          # batch: one utterance in, text out
     name: str
     is_local: bool
-    capabilities: ProviderCapabilities  # interim, diarization, languages, streaming
-
-    async def open(self, stream: StreamSpec) -> TranscriptionStream: ...
-
-
-class TranscriptionStream(Protocol):
-    async def push(self, utterance_or_chunk: AudioBlock) -> None: ...
-    def events(self) -> AsyncIterator[TranscriptEvent]: ...  # interim | final | error
-    async def close(self) -> None: ...  # flush & finalize
+    def transcribe(self, samples, *, language, prompt=None) -> TranscriptionResult: ...
 ```
+
+`TranscriptionService` (one per meeting) receives `UtteranceEvent`s and
+`PartialEvent`s from the capture engine (thread-safe `submit`) and publishes
+`transcript.interim | transcript.final | transcript.gap | transcription.status`
+events. A streaming cloud provider (M3b) will get its own adapter behind the
+same service and events.
 
 - **Local (faster-whisper)**: utterance-based like IA. Interim results are
   produced by re-transcribing the growing in-progress buffer every ~1.5 s
-  (cheap with `tiny`/`base`, configurable/off); final on segment end. One model
-  instance, one worker thread, system source prioritised (IA's priority queue).
-  Hallucination filter for one-word stop-list outputs.
+  (cheap with `tiny`/`base`, configurable/off; skipped while finals wait and
+  for speech longer than 20 s); final on segment end. One model instance, one
+  worker thread, system source prioritised (IA's priority queue). Each source's
+  recent text is passed as Whisper's prompt for continuity. Noise filter: IA's
+  stock-phrase list on short audio, bracketed annotations, and Whisper's own
+  no-speech/low-confidence signals. The model is downloaded only when the user
+  asks (`POST /api/transcription/prepare`), into `<data>/models` (0700), with
+  Hugging Face telemetry off; transcription never downloads anything.
+  Measured on an Apple Silicon Mac with `base`: interim text while speaking,
+  final 1.5 s after speech ends (1.2 s of that is end-of-sentence detection).
 - **Cloud streaming**: raw 16 kHz PCM over WebSocket per source; maps provider
   interim/final/diarization to `TranscriptEvent`.
-- **Failure handling**: provider errors → exponential backoff (1→30 s);
-  audio for the gap is buffered to a bounded on-disk spool (default 10 min) and
-  replayed on recovery; beyond the bound the UI shows a "transcription gap"
-  marker. Cloud provider may fall back to local if configured.
+- **Failure handling**: provider errors → `transcription.status: degraded` and
+  exponential backoff (1→30 s). Utterances wait in memory, bounded to 10 min of
+  audio; beyond that the oldest is dropped and saved as a gap segment
+  (provider `gap`, shown as "[Transcription unavailable for this part]").
+  On stop, queued audio is transcribed; if the provider is still down after
+  2 min the rest is saved as gaps. (An on-disk spool was planned; memory is
+  enough for the bound and simpler; revisit if the bound needs to grow.)
 - Finals are written to SQLite **before** being broadcast. Interims are
   broadcast only (never persisted).
 
