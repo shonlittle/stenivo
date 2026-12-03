@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import html
 import logging
 from collections.abc import AsyncGenerator
@@ -9,14 +11,18 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from stenivo import __version__
-from stenivo.api.routes import system
+from stenivo.api.routes import meetings, system, templates
+from stenivo.api.routes import settings as settings_routes
 from stenivo.api.security import ALLOWED_HOSTS, TokenAuthMiddleware
 from stenivo.config import Settings, ensure_data_dirs
+from stenivo.secrets import SecretStore, SecretStoreError
+from stenivo.services import Services
+from stenivo.storage.errors import ConflictError, InvalidReferenceError, NotFoundError
 
 logger = logging.getLogger(__name__)
 
@@ -45,15 +51,26 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         return response
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None, *, secret_store: SecretStore | None = None
+) -> FastAPI:
     settings = settings or Settings()
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         ensure_data_dirs(settings)
+        services = await Services.start(settings, secret_store)
+        app.state.services = services
+        retention = asyncio.create_task(services.retention.run_forever(), name="retention")
         logger.info("Stenivo started", extra={"version": __version__})
-        yield
-        logger.info("Stenivo stopped")
+        try:
+            yield
+        finally:
+            retention.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await retention
+            await services.stop()
+            logger.info("Stenivo stopped")
 
     app = FastAPI(
         title="Stenivo",
@@ -70,9 +87,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(TokenAuthMiddleware, token=settings.session_token.get_secret_value())
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
 
-    app.include_router(system.router)
+    for router in (system.router, meetings.router, settings_routes.router, templates.router):
+        app.include_router(router)
+    _install_error_handlers(app)
     _mount_frontend(app, settings)
     return app
+
+
+def _install_error_handlers(app: FastAPI) -> None:
+    def handler(status_code: int):
+        async def handle(_: Request, exc: Exception) -> Response:
+            return JSONResponse({"detail": str(exc)}, status_code=status_code)
+
+        return handle
+
+    app.add_exception_handler(NotFoundError, handler(404))
+    app.add_exception_handler(ConflictError, handler(409))
+    app.add_exception_handler(InvalidReferenceError, handler(422))
+    app.add_exception_handler(SecretStoreError, handler(503))
 
 
 def _mount_frontend(app: FastAPI, settings: Settings) -> None:

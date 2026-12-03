@@ -54,7 +54,10 @@ class Settings(BaseSettings):
     log_level: LogLevel = "INFO"
     log_content: bool = False
 
-    # --- Credentials (dev fallback; Keychain is preferred from M1) ----------
+    # --- Credentials --------------------------------------------------------
+    # "memory" keeps keys only for this run (tests, throwaway dev sessions).
+    secret_store: Literal["keychain", "memory"] = "keychain"  # noqa: S105
+    # Dev fallback; a key saved in Settings (Keychain) takes precedence.
     anthropic_api_key: SecretStr | None = Field(
         default=None,
         validation_alias=AliasChoices("ANTHROPIC_API_KEY", "STENIVO_ANTHROPIC_API_KEY"),

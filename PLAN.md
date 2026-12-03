@@ -4,7 +4,7 @@
 >
 > **Current state:** Architecture approved 2026-12-03 with all recommended
 > options (D1–D5, D7–D9). D6 (cloud STT vendor) is still open and only blocks M3b.
-> M0 complete (not yet committed); M1 next.
+> M0 complete (PR #1). M1 complete on branch `m1-persistence` (not yet committed); M2 next.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -55,7 +55,7 @@ badges), `scripts/setup.sh|dev.sh|start.sh`, pre-commit, GitHub Actions CI.
 41 backend + 17 frontend tests. Frontend lint is oxlint (Vite's current
 default) instead of ESLint.
 
-### M1 — Persistence & meeting domain ☐
+### M1 — Persistence & meeting domain ☑
 Tasks: SQLAlchemy models + Alembic baseline for the ARCHITECTURE §9 schema,
 WAL mode, FTS5 tables + triggers, repositories, meeting CRUD + search API,
 Keychain-backed credentials API (write-only), retention service skeleton.
@@ -64,6 +64,17 @@ removes all child rows and FTS rows; migrations run up/down cleanly on an empty
 and a populated DB.
 Tests: repository unit tests (tmp DB), migration round-trip, FTS search,
 cascade delete, API tests with httpx, credentials never echoed.
+Delivered: async SQLAlchemy 2.1 + aiosqlite, Alembic baseline `0001` (all
+§9 tables, FTS5 + triggers), migrations run automatically at startup with a
+0600 database file; meetings repository (CRUD, participants, manual notes,
+transcript paging, bm25 search with safe query building, filters, sort,
+pagination, full cascade delete incl. audio files); built-in template sync;
+settings store (env-locked > saved > default); Keychain credentials
+(write-only API, runtime log redaction); retention service (startup + daily).
+API: `/api/meetings` (+ `/{id}`, `/manual-notes`, `/transcript`),
+`/api/templates`, `/api/settings`, `/api/settings/credentials/{provider}`.
+116 backend tests, 96 % coverage. Status `ready` was dropped: meetings go
+`draft → recording` directly.
 
 ### M2 — Audio capture engine (ported from IA) ☐
 Tasks: `devices.py` (enumeration, BlackHole hint, hot-plug refresh),
@@ -173,3 +184,4 @@ MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile compa
 |---|---|
 | 2026-12-03 | Interview Assistant analysed; architecture, plan, docs drafted for review. |
 | 2026-12-03 | Architecture approved (D6 open). M0 implemented and verified locally. |
+| 2026-12-03 | M0 pushed as PR #1. M1 (persistence, search, settings, credentials, retention) implemented. |

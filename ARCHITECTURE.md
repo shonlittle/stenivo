@@ -107,12 +107,14 @@ src/stenivo/
   session/
     controller.py         # SessionController finite-state machine
     recovery.py           # interrupted-meeting detection & resume
+  services.py             # composition root: builds and wires the services below
   storage/
-    db.py models.py repositories.py
+    db.py models.py fts.py errors.py
+    meetings.py templates.py settings_store.py retention.py
     migrations/           # Alembic
   export/
     markdown.py text.py json.py
-  secrets.py              # keyring wrapper
+  secrets.py              # Keychain (keyring) store + write-only Credentials
   api/
     deps.py auth.py
     routes/ meetings.py session.py devices.py settings.py templates.py exports.py
@@ -254,8 +256,8 @@ calls record tokens in `llm_calls` so the UI can show actual spend.
 ## 8. Session lifecycle
 
 ```
-          create            start                 pause
-  draft ─────────► ready ─────────► recording ◄──────────► paused
+          create          start                 pause
+  (new) ─────────► draft ─────────► recording ◄──────────► paused
                                       │  ▲ resume            │
                                stop   │  └───────────────────┘
                                       ▼
@@ -282,15 +284,15 @@ calls record tokens in `llm_calls` so the UI can show actual spend.
 ```
 meetings(id PK uuid, title, meeting_type, template_id FK, status, mode,
          created_at, started_at, ended_at, duration_ms, language,
-         transcription_provider, llm_provider, is_external_processing bool,
-         deleted_at NULL)
+         summary_preview, transcription_provider, llm_provider,
+         used_external_processing bool)            -- hard delete only
 recording_spans(id, meeting_id FK, started_at, ended_at, paused_ms)   -- pause/resume/recovery
-participants(id, meeting_id FK, display_name, email NULL, role NULL)
+participants(id, meeting_id FK, position, display_name, email NULL, role NULL)
 speaker_assignments(meeting_id, source, speaker_label, participant_id FK NULL)
 transcript_segments(id INTEGER PK, meeting_id FK, source, speaker_label,
          start_ms, end_ms, text, confidence NULL, provider, created_at,
          edited_text NULL)
-transcript_fts  -- FTS5 external-content table on transcript_segments.text
+transcript_fts  -- FTS5 (rowid = segment id) kept in sync by triggers; indexes edited_text when present
 note_items(id, meeting_id FK, kind ENUM(discussion_point, decision, action_item,
          open_question, risk, follow_up), text, origin ENUM(ai, user),
          status, owner NULL, due_text NULL, due_date NULL, resolution NULL,
@@ -299,22 +301,34 @@ note_evidence(note_id FK, segment_id FK)
 meeting_summaries(id, meeting_id FK, kind ENUM(rolling, final), body_md,
          structured_json, model, prompt_version, created_at)
 manual_notes(meeting_id PK/FK, body_md, updated_at)        -- user's own notes, never AI-edited
-templates(id, slug, name, description, definition_json, is_builtin, version)
+templates(id = slug, name, description, definition_json, is_builtin, version, updated_at)
+                 -- built-ins are upserted from code at startup (no migration needed)
 settings(key PK, value_json, updated_at)                   -- non-secret settings
 audio_files(id, meeting_id FK, source, path, codec, bytes, expires_at)
 llm_calls(id, meeting_id FK, purpose, model, input_tokens, output_tokens,
          cache_read_tokens, latency_ms, status, created_at)   -- no prompt content
 notes_revisions(id, meeting_id FK, revision, snapshot_json, created_at)
-meeting_fts      -- FTS5 over title, participants, summary, notes, manual notes
+meeting_fts      -- FTS5 over title, participants, summary, notes, manual notes;
+                 -- spans tables, so the meeting repository rewrites a meeting's row
 ```
 
 Phase 2 hooks (not created yet): `chunk_embeddings` (sqlite-vec),
 `chat_threads/chat_messages`, `commitments` view across meetings.
 
+Timestamps are stored as naive UTC and always returned timezone-aware.
+Search input is never passed to FTS5 directly: each word becomes a quoted
+prefix term (`storage/fts.py`), ranked with bm25 (meeting fields weighted 2×
+over transcript text).
+
 Deletion: hard delete of a meeting cascades to segments, notes, evidence,
-summaries, audio files (unlinked on disk), FTS rows. Retention job runs on
-startup + daily: purge audio after *X* days (default: audio not kept), purge
-meetings after *Y* days (default: never).
+summaries, audio files (unlinked on disk, only inside the data directory),
+FTS rows. A meeting cannot be deleted while recording or paused. Retention
+job runs on startup + daily: purge expired audio files (default: audio not
+kept), purge **completed** meetings after *Y* days (default: never).
+
+Settings resolve as environment (locked, read-only in the UI) > saved in the
+`settings` table > default. API keys resolve as Keychain > environment
+variable and are never returned by the API.
 
 ## 10. API surface (Phase 1)
 
