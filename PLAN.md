@@ -1,0 +1,175 @@
+# Stenivo Implementation Plan
+
+> Status legend: ☐ not started · ◐ in progress · ☑ done · ⏸ blocked on decision
+>
+> **Current state:** Architecture approved 2026-12-03 with all recommended
+> options (D1–D5, D7–D9). D6 (cloud STT vendor) is still open and only blocks M3b.
+> M0 complete (not yet committed); M1 next.
+
+## 1. Decisions (approved 2026-12-03 unless marked open)
+
+| # | Decision | Recommendation | Alternatives | Blocks |
+|---|---|---|---|---|
+| D1 | Web framework | FastAPI (async, WebSockets, Pydantic) | Keep Flask + SSE | M0 |
+| D2 | Frontend | React + TypeScript + Vite + Tailwind | Vanilla TS; Svelte | M0 |
+| D3 | App shell | Browser tab during dev → pywebview window in M8 | Tauri; Electron; browser only | M8 |
+| D4 | System audio | BlackHole in Phase 1; Swift Core Audio tap helper in Phase 1.5 | Tap helper in Phase 1; BlackHole only | M2, P1.5 |
+| D5 | Default STT | Local faster-whisper (`base`), interim via re-transcription | Cloud streaming default | M3 |
+| D6 | Optional cloud STT vendor — **OPEN** | Deepgram *or* AssemblyAI (pick one) | OpenAI realtime transcription; none in Phase 1 | M3b |
+| D7 | LLM models | `claude-opus-5-5` for incremental + final; user-selectable | Sonnet 5.5 (IA's model) or Haiku 5.5 for incremental pass | M5 |
+| D8 | Python tooling | uv + Python 3.12 | pip + venv | M0 |
+| D9 | Raw audio retention default | Off | On, N days | M2 |
+
+## 2. Assumptions (low-risk, reversible — proceeding unless told otherwise)
+
+- Single user, single machine, one active recording at a time.
+- English transcription first; language is a stored per-meeting field.
+- Apple Silicon Mac, macOS 14+ (this machine: macOS 26, arm64).
+- Data in `~/Library/Application Support/Stenivo/`; never in the repo.
+- Meeting chat, templates beyond "General", RAG, integrations are designed for
+  but not built in Phase 1.
+- Code ported from Interview Assistant is rewritten into Stenivo modules (no
+  history, no files copied wholesale); origin noted in module docstrings.
+
+## 3. Phase 1 milestones
+
+Dependencies: M0 → M1 → (M2 ∥ M5a) → M3 → M4 → M5 → M6 → M7 → M8.
+M5a (LLM provider + schemas with a fake transcript) can proceed in parallel with M2/M3.
+
+### M0 — Repository foundation ☑
+Tasks: `pyproject.toml` (uv, Python 3.12), package skeleton per ARCHITECTURE §4,
+ruff/pyright/pytest config, pre-commit, Vite React-TS app in `frontend/`,
+`scripts/setup.sh` + `scripts/dev.sh` (backend + Vite with proxy), GitHub
+Actions CI (lint, type-check, unit tests, frontend build), logging with
+redaction filter, settings loader, data-dir bootstrap.
+Acceptance: `scripts/setup.sh && scripts/dev.sh` serves a "Stenivo" page from a
+fresh clone; CI green; `pytest` runs; no secrets or data paths in repo.
+Tests: logging redaction; settings precedence (env > .env > defaults; the DB
+layer joins in M1).
+Delivered: uv/Python 3.12 project, FastAPI app (`/api/health`, `/api/info`),
+loopback-only host validation, per-launch session token, Host-header and
+security-header middleware, SPA serving with token injection, JSON logs with
+secret redaction and opt-in content logging, private 0700 data dir, React +
+TS + Tailwind shell (nav, light/dark/system theme, Local/External processing
+badges), `scripts/setup.sh|dev.sh|start.sh`, pre-commit, GitHub Actions CI.
+41 backend + 17 frontend tests. Frontend lint is oxlint (Vite's current
+default) instead of ESLint.
+
+### M1 — Persistence & meeting domain ☐
+Tasks: SQLAlchemy models + Alembic baseline for the ARCHITECTURE §9 schema,
+WAL mode, FTS5 tables + triggers, repositories, meeting CRUD + search API,
+Keychain-backed credentials API (write-only), retention service skeleton.
+Acceptance: create/edit/list/search/delete meetings through the API; delete
+removes all child rows and FTS rows; migrations run up/down cleanly on an empty
+and a populated DB.
+Tests: repository unit tests (tmp DB), migration round-trip, FTS search,
+cascade delete, API tests with httpx, credentials never echoed.
+
+### M2 — Audio capture engine (ported from IA) ☐
+Tasks: `devices.py` (enumeration, BlackHole hint, hot-plug refresh),
+`capture.py` (bounded queue, status flags), `segmenter.py` (+timestamps),
+`pipeline.py` (level meter, echo gate, watchdog, device-loss detect & retry),
+`sources.py` (`SoundDeviceSource`, `FileSource`), pause/resume semantics,
+mic-permission probe, optional FLAC retention.
+Acceptance: three modes capture correctly on this Mac; meters update ~10 Hz;
+unplugging a USB mic mid-recording shows "mic lost", system stream continues,
+re-plugging resumes automatically; 2-hour synthetic run keeps RSS flat.
+Tests: segmenter (silence, max length, min length, timestamps across pauses),
+echo gate, watchdog timing (fake clock), device-loss state machine with a fake
+backend, level computation, FileSource-driven pipeline.
+
+### M3 — Real-time transcription ☐
+Tasks: provider protocol, faster-whisper provider (model download on first
+run with progress), interim-by-re-transcription, system-first prioritisation,
+hallucination filter, finals persisted before broadcast, retry/backoff and
+bounded audio spool, `fake` provider. **M3b** (after D6): cloud streaming
+provider with diarization + "External" labelling.
+Acceptance: speech appears as interim within ~2 s and final within ~3 s of
+pause on `base`; segments carry correct source, label, timestamps; killing the
+provider mid-meeting produces a visible gap marker and recovery, no crash.
+Tests: event mapping, ordering, persistence-before-broadcast, retry/backoff,
+spool bounds, WAV fixture → expected text (local model, marked `slow`).
+
+### M4 — Session lifecycle & live screen ☐
+Tasks: `SessionController` FSM, recording spans, WebSocket channel with `seq`
++ resync, startup recovery of interrupted meetings, consent reminder, app
+layout/nav, New Meeting flow (mode, devices, title, type), Active Meeting screen
+(controls, timer, meters, status, live transcript, manual notes autosave,
+resizable panes, narrow layout), light/dark themes.
+Acceptance: start → pause → resume → stop works from the UI; timer excludes
+paused time; killing the backend mid-recording and restarting shows the meeting
+as interrupted with transcript intact and offers resume/finalise.
+Tests: FSM transition table (incl. illegal transitions), recovery,
+WS reconnect/resync, Vitest for controls & transcript list, Playwright happy path
+with fake audio + fake STT.
+
+### M5 — Incremental AI notes ☐ (M5a can start after M1)
+Tasks: `LLMProvider` + Anthropic implementation (`messages.parse`, Pydantic
+`output_format`, prompt caching, typed error mapping, retries), `NotesDelta`
+schemas & validators, General template definition, scheduler (time + word
+thresholds, coalescing, single-flight), merge + dedupe, user-edit locking,
+notes revisions, `llm_calls` ledger, AI notes panel with evidence links and
+inline edit.
+Acceptance: during a 30-minute scripted meeting notes appear and update without
+duplicates; every item links to evidence; no owner/due unless stated in the
+transcript; LLM outage shows a non-blocking banner and recovers; token use per
+call is bounded and visible.
+Tests: schema validation, merge/dedupe (unit + hypothesis property tests),
+"no invented owner/due" validator, scheduler coalescing (fake clock), provider
+failure/retry with a fake, golden-transcript tests with recorded fake outputs.
+Optional `live` marked eval suite against the real API (manual run only).
+
+### M6 — Post-meeting processing & export ☐
+Tasks: stop → drain audio → finalise transcription → final summary
+(map-reduce for long transcripts) → consolidate/dedupe → save → `completed`;
+retryable `needs_attention`; manual notes preserved verbatim; exporters
+(Markdown, plain text, JSON with schema version), copy summary.
+Acceptance: a stopped meeting reaches `completed` with summary, decisions,
+actions, unresolved questions; failure leaves a retry button and all data;
+exports open cleanly and round-trip JSON schema validation.
+Tests: finalisation pipeline with fakes, chunking boundaries, exporter
+snapshot tests, JSON schema test.
+
+### M7 — History, detail, settings ☐
+Tasks: history list (search, sort, filter, preview, delete), meeting detail
+tabs, participant editing & speaker-label mapping, settings screens (devices,
+providers, model, credentials, frequency, default template, retention, theme),
+retention job, Templates screen (read-only "General" + "coming soon").
+Acceptance: all Phase 1 UI requirements in the brief are reachable and
+functional; changing providers takes effect on the next meeting; retention
+deletes audio/meetings on schedule.
+Tests: API + component tests per screen, Playwright: create → record (fake) →
+stop → find in history → export → delete.
+
+### M8 — Hardening & packaging ☐
+Tasks: 3-hour soak test (memory, CPU, latency), sleep/wake handling,
+error-copy review, accessibility pass, pywebview shell (always-on-top toggle,
+recording indicator in title), Info.plist usage strings, docs refresh.
+Acceptance: soak test within budgets (documented); app launches from one
+command or bundle; README walkthrough verified on a clean user account.
+
+## 4. Phase 1.5 (after Phase 1 sign-off)
+- Swift Core Audio process-tap helper (`native/`), `TapHelperSource`, removes BlackHole requirement.
+- Cloud STT provider if not done in M3b.
+- Per-app audio capture (only the meeting app) via the tap helper.
+
+## 5. Phase 2 (designed for, not built)
+- Templates: registry already drives extraction schemas; add the 11 templates + custom editor.
+- Meeting chat: retrieval over FTS + embeddings (sqlite-vec), grounded answers with segment citations.
+- Cross-meeting: commitments tracker, recurring topics, follow-up drafts, prep briefs.
+
+## 6. Phase 3 (designed for, not built)
+Calendar (Google/Outlook) metadata import, Drive/Notion/Slack/Teams export,
+MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile companion.
+
+## 7. Testing strategy summary
+- Unit tests by default; no network; fakes for audio, STT, LLM.
+- `slow` marker: real local Whisper on WAV fixtures. `live` marker: real APIs (manual, never CI).
+- Audio fixtures are synthetic or recorded by the developer for the project — never real meeting content.
+- Coverage target 85 % for `domain`, `notes`, `session`, `storage`.
+
+## 8. Progress log
+| Date | Change |
+|---|---|
+| 2026-12-03 | Interview Assistant analysed; architecture, plan, docs drafted for review. |
+| 2026-12-03 | Architecture approved (D6 open). M0 implemented and verified locally. |

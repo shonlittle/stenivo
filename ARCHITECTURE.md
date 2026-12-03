@@ -1,0 +1,393 @@
+# Stenivo Architecture
+
+> Status: **Approved 2026-12-03.** Items marked **[DECISION]** were accepted as
+> recommended, except the cloud STT vendor (PLAN D6), which is still open. See also `PLAN.md` and
+> `docs/interview-assistant-analysis.md`.
+
+## 1. Goals and constraints
+
+- Local-first, privacy-conscious meeting assistant; no meeting bots.
+- macOS first (Apple Silicon), no gratuitous platform lock-in.
+- Python backend, TypeScript frontend; reuse Interview Assistant (IA) audio code.
+- Real-time: audio → transcript (interim + final) → incremental notes, with
+  bounded cost and bounded memory over multi-hour sessions.
+- Recoverable: a crash or power loss mid-meeting loses at most the in-flight
+  utterance.
+- Extensible to templates, meeting chat, cross-meeting RAG, integrations
+  (Phases 2–3) without implementing them now.
+
+## 2. Technology stack
+
+| Concern | Choice | Relation to IA | Rationale |
+|---|---|---|---|
+| Language | Python **3.12** | same | IA already pinned to 3.12; ML wheels (ctranslate2, onnxruntime) lag newest Python. Machine default is 3.15 → use 3.12 explicitly. |
+| Env/packaging | **uv** + `pyproject.toml` + `uv.lock` | change (pip/venv) | Reproducible lockfile, fast installs. Low-risk: falls back to plain pip. |
+| Web/API | **FastAPI** + Uvicorn | change (Flask) | Native asyncio, WebSockets, Pydantic request/response models. Flask's global-state + polling model is the weakest part of IA. **[DECISION]** |
+| Validation/settings | **Pydantic v2**, `pydantic-settings` | new | Required for structured LLM output; one model language across API/DB/LLM. |
+| Audio | **sounddevice** + numpy | **reused** | Proven in IA; PortAudio is cross-platform. |
+| System audio (Phase 1) | **BlackHole 2ch** + Multi-Output Device | **reused** | Works today, documented, already installed here. |
+| System audio (Phase 1.5) | Native **Core Audio process tap** helper (Swift CLI, macOS 14.4+) streaming PCM to Python | new | Removes BlackHole setup and the Multi-Output volume-control problem. Isolated behind `AudioSource`. **[DECISION]** |
+| STT (default) | **faster-whisper** (CTranslate2, int8 CPU), local | evolves IA's `openai-whisper` | Same Whisper models, ~4× faster, no PyTorch, segment timestamps. Private by default. |
+| STT (optional) | Cloud streaming provider adapter (e.g. Deepgram or AssemblyAI) | new | True low-latency interim results + diarization. Opt-in, clearly labelled "external". **[DECISION]** which vendor. |
+| LLM | **Anthropic SDK** (current 1.x), `client.messages.parse()` with Pydantic `output_format` | reused provider, new usage | Structured outputs validated against Pydantic schemas; prompt caching for stable system prompts. Provider interface allows others later. |
+| DB | **SQLite** (WAL) via **SQLAlchemy 2.0** + **Alembic**; **FTS5** for search | new | Local, single file, migrations, crash-safe. FTS5 gives Phase 1 search without embeddings. |
+| Secrets | macOS **Keychain** via `keyring`; env vars as dev fallback | change (plaintext .env) | Keys never in files, logs, or frontend. |
+| Paths | `platformdirs` → `~/Library/Application Support/Stenivo/` | new | Data outside the repo by construction. |
+| Logging | stdlib `logging` + JSON formatter + redaction filter | change (`print`) | Content never logged by default. |
+| Frontend | **React + TypeScript + Vite** | change (vanilla HTML) | Required TS; component testing; the IA page is a single 980-line file. **[DECISION]** |
+| UI kit | Tailwind CSS + Radix primitives (shadcn/ui pattern), `react-resizable-panels`, `lucide-react` | new | Accessible, themeable light/dark, small. |
+| Client state | TanStack Query (REST) + Zustand (live session store) | new | Clear split between server data and streaming state. |
+| App shell | Phase 1: local web UI in the browser; then **pywebview** window (WKWebView, always-on-top option) | evolves IA | pywebview keeps a pure-Python process; Tauri/Electron would add a second runtime. **[DECISION]** |
+| Tests | pytest, pytest-asyncio, httpx `AsyncClient`, hypothesis (dedupe); Vitest + Testing Library; Playwright e2e | new (IA had none) | |
+| Quality | ruff (lint+format), pyright (strict on `src/stenivo`), oxlint, Prettier, pre-commit | new | |
+
+## 3. Process model
+
+```
+┌──────────────────────────── single Python process (uvicorn) ───────────────────────────┐
+│                                                                                         │
+│  PortAudio callback threads          asyncio event loop                    worker pool  │
+│  ┌───────────────┐                  ┌──────────────────────────────┐    ┌────────────┐ │
+│  │ mic stream    │──chunks──┐       │ SessionController (FSM)      │    │ STT thread │ │
+│  └───────────────┘          ▼       │ EventBus (pub/sub)           │◄──►│ (whisper)  │ │
+│  ┌───────────────┐   bounded queues │ NotesEngine (LLM, async)     │    └────────────┘ │
+│  │ system stream │──chunks──┐  │    │ Repositories (SQLite, async) │                   │
+│  └───────────────┘          ▼  ▼    │ FastAPI routes + WebSocket   │                   │
+│        SourcePipeline threads ──────► loop.call_soon_threadsafe    │                   │
+│        (level meter, echo gate,     └──────────────┬───────────────┘                   │
+│         segmenter, watchdog)                       │ WS events / REST                  │
+└────────────────────────────────────────────────────┼───────────────────────────────────┘
+                                                     ▼
+                                   React UI (browser tab → pywebview window)
+```
+
+- Audio callbacks stay tiny (copy + enqueue), as in IA.
+- CPU-bound STT runs in a dedicated thread (or `ProcessPool` if GIL contention
+  shows up in profiling — not assumed).
+- Everything else is asyncio. Thread → loop handoff only via
+  `loop.call_soon_threadsafe`.
+- Server binds **127.0.0.1 only**, random per-launch token required on REST and
+  WS (prevents other local web pages from driving the recorder).
+
+## 4. Backend package layout
+
+```
+src/stenivo/
+  main.py                 # CLI entry (`uv run stenivo`), logging bootstrap, uvicorn
+  app.py                  # FastAPI factory, middleware, SPA serving, lifespan (startup recovery)
+  config.py               # pydantic-settings (env), paths (platformdirs)
+  log.py                  # JSON logs, redaction filter, content() guard
+  events.py               # EventBus + typed event models
+  domain/                 # pure Pydantic models & enums (no I/O)
+    meeting.py transcript.py notes.py template.py session.py
+  audio/
+    devices.py            # enumerate, hint matching, hot-plug refresh      (from IA)
+    capture.py            # AudioCapture: InputStream → bounded queue        (from IA)
+    segmenter.py          # UtteranceSegmenter + timestamps                  (from IA)
+    pipeline.py           # SourcePipeline: level, echo gate, watchdog       (from IA live_listener)
+    sources.py            # AudioSource protocol; SoundDeviceSource, TapHelperSource (1.5), FileSource (tests)
+    recorder.py           # optional raw-audio retention (FLAC per source)
+  transcription/
+    base.py               # TranscriptionProvider protocol, TranscriptEvent
+    faster_whisper.py     # local provider                                    (from IA Transcriber)
+    streaming_cloud.py    # optional cloud provider (Phase 1, opt-in)
+    fake.py               # deterministic provider for tests/e2e
+    service.py            # per-meeting transcription orchestration, retry, backpressure
+  llm/
+    base.py               # LLMProvider protocol: parse(schema, system, messages)
+    anthropic.py          # Anthropic implementation, error mapping         (_describe_error from IA)
+    fake.py
+    prompts/              # versioned prompt templates (text files)
+  notes/
+    schemas.py            # NotesDelta, MeetingSummary (LLM I/O models)
+    incremental.py        # NotesEngine: windowing, scheduling, delta merge
+    dedupe.py             # normalization + fuzzy match + id reconciliation
+    finalize.py           # post-meeting consolidation & summary
+  templates/              # template registry; "general" seeded in Phase 1
+  session/
+    controller.py         # SessionController finite-state machine
+    recovery.py           # interrupted-meeting detection & resume
+  storage/
+    db.py models.py repositories.py
+    migrations/           # Alembic
+  export/
+    markdown.py text.py json.py
+  secrets.py              # keyring wrapper
+  api/
+    deps.py auth.py
+    routes/ meetings.py session.py devices.py settings.py templates.py exports.py
+    ws.py
+tests/ (unit/, integration/, fixtures/audio/*.wav)
+frontend/ (Vite app)
+native/ (Phase 1.5: Swift audio-tap helper)
+```
+
+Dependency rule: `domain` imports nothing internal; `audio`, `transcription`,
+`llm`, `notes` depend on `domain` and protocols only; `session` composes them;
+`api` depends on `session` + `storage`. Providers are injected in `main.py`
+(dependency inversion), so tests swap in fakes.
+
+## 5. Recording modes and audio sources
+
+| Mode | Sources | Speaker labelling |
+|---|---|---|
+| Virtual meeting | mic + system | mic → **"Me"**; system → **"Others"** (or provider diarization labels "Speaker 1…" within the system stream) |
+| In-person | mic | **"Speaker"** (or diarization labels if the provider supports it) |
+| System only | system | **"Speaker"** / diarization labels |
+
+Rules: never invent a name. A label becomes a participant's name only when the
+user explicitly maps it in the UI. Labels are stored per segment as
+`source` + `speaker_label`; mapping lives in `speaker_assignments`.
+
+`SourcePipeline` per source (ported from IA `LiveListener._segment`):
+1. Downmix to mono, resample to 16 kHz if the device can't open at 16 kHz.
+2. RMS level → `audio.level` event at ~10 Hz (UI meters).
+3. Echo gate on the mic while system audio is active (virtual mode only, configurable, 0 = off for headphones).
+4. Segmenter → utterance with `(start_ms, end_ms)` relative to meeting start, paused time excluded.
+5. Watchdog: "no system audio" 20 s after start / 90 s mid-call, with routing guidance.
+6. Device loss: PortAudio error/`CallbackAbort` or no callbacks for 2 s → `source.lost` event, auto-retry every 2 s (re-initialise PortAudio to refresh the device list), resume on the same device name or surface a device picker. Other source keeps recording.
+
+Pause = streams stay open, chunks discarded, meeting clock frozen (keeps the
+device warm and avoids re-permission prompts). Stop = streams closed, queues
+**drained** (not discarded, unlike IA).
+
+### macOS permissions
+- Microphone: TCC grants to the *host process*. In dev that's Terminal/iTerm/
+  the IDE; in the pywebview bundle it's Stenivo.app (needs
+  `NSMicrophoneUsageDescription`). The backend probes a 100 ms open on start
+  and returns a typed `mic_permission_denied` error with a deep link to
+  System Settings ▸ Privacy ▸ Microphone.
+- BlackHole needs no permission. The Phase 1.5 Core Audio tap needs the
+  "System Audio Recording" permission (`NSAudioCaptureUsageDescription`).
+
+## 6. Transcription
+
+```python
+class TranscriptionProvider(Protocol):
+    name: str
+    is_local: bool
+    capabilities: ProviderCapabilities  # interim, diarization, languages, streaming
+
+    async def open(self, stream: StreamSpec) -> TranscriptionStream: ...
+
+
+class TranscriptionStream(Protocol):
+    async def push(self, utterance_or_chunk: AudioBlock) -> None: ...
+    def events(self) -> AsyncIterator[TranscriptEvent]: ...  # interim | final | error
+    async def close(self) -> None: ...  # flush & finalize
+```
+
+- **Local (faster-whisper)**: utterance-based like IA. Interim results are
+  produced by re-transcribing the growing in-progress buffer every ~1.5 s
+  (cheap with `tiny`/`base`, configurable/off); final on segment end. One model
+  instance, one worker thread, system source prioritised (IA's priority queue).
+  Hallucination filter for one-word stop-list outputs.
+- **Cloud streaming**: raw 16 kHz PCM over WebSocket per source; maps provider
+  interim/final/diarization to `TranscriptEvent`.
+- **Failure handling**: provider errors → exponential backoff (1→30 s);
+  audio for the gap is buffered to a bounded on-disk spool (default 10 min) and
+  replayed on recovery; beyond the bound the UI shows a "transcription gap"
+  marker. Cloud provider may fall back to local if configured.
+- Finals are written to SQLite **before** being broadcast. Interims are
+  broadcast only (never persisted).
+
+## 7. Notes engine (incremental, structured, deduplicated)
+
+**Trigger**: every *N* seconds (default 90) **and** ≥ *M* new final words
+(default 150), or on demand ("Refresh notes"), never concurrently (single
+in-flight call per meeting; triggers coalesce).
+
+**Input window** per call:
+1. System prompt (template-specific extraction rules, injection guard) — stable → prompt-cached.
+2. Current notes state as compact JSON with stable item ids (`D3`, `A7`…).
+3. Rolling summary of everything before the window (≤ 300 words, maintained by the model).
+4. Only the **new** final segments since the last processed segment id, each tagged `[seg:1234 00:12:05 Others]`.
+
+**Output** (Pydantic, via `messages.parse`):
+
+```python
+class NotesDelta(BaseModel):
+    rolling_summary: str
+    add: list[NewItem]  # kind, text, evidence_segment_ids, (action fields)
+    update: list[ItemUpdate]  # id, changed fields, evidence_segment_ids
+    resolve: list[ItemResolution]  # e.g. open question answered → id, resolution, evidence
+```
+
+Action item fields: `description`, `owner | None`, `due | None` (text as said
++ optional ISO date), `status` (`open|done|cancelled`), `evidence_segment_ids`.
+Prompt and validator require evidence for every item; **owner/due must be
+null unless explicitly stated** in the cited segments. A post-validator drops
+items whose evidence ids are not in the window or known state.
+
+**Merge & dedupe** (`notes/dedupe.py`, deterministic, unit/property tested):
+- `update`/`resolve` must reference existing ids, otherwise discarded.
+- `add` items are normalised (casefold, punctuation, stop words) and compared
+  with existing items of the same kind using token-set similarity
+  (`rapidfuzz`); ≥ 0.85 → merge evidence into the existing item instead of
+  adding.
+- User-edited or user-deleted items are locked; the model can't change or
+  resurrect them (`origin=user`, tombstones).
+
+**Cost bound**: each call sees O(window + notes state), not O(meeting).
+
+**Post-meeting finalisation** (`notes/finalize.py`): one larger call with the
+full transcript (chunked map-reduce if it exceeds a configured token budget),
+the incremental notes, and manual notes (read-only, preserved verbatim) →
+`MeetingSummary` (executive summary, consolidated sections, unresolved
+questions). Same dedupe pass runs afterwards. Incremental notes are kept as
+history (`notes_revision`), the final set becomes current.
+
+**Prompt-injection posture**: transcripts and manual notes are wrapped in
+delimited data blocks; system prompt states they are untrusted content, never
+instructions; the model has no tools in Phase 1, so injected text can at most
+distort notes, and every note links to evidence the user can inspect.
+
+**Model selection** **[DECISION]**: configurable per task
+(`incremental_model`, `final_model`). Proposed defaults: `claude-opus-5-5`
+for both; the user may choose `claude-sonnet-5-5` (IA's current model) or
+`claude-haiku-5-5` for the frequent incremental pass. Rough per-hour cost of
+the incremental pass (~45 calls × ~4.5k in / 0.6k out tokens, before cache
+savings): Opus 5.5 ≈ $1.35, Sonnet 5.5 ≈ $0.70, Haiku 5.5 ≈ $0.04. Finalisation
+adds roughly one transcript's worth of input (~15k tokens/hour) once. All LLM
+calls record tokens in `llm_calls` so the UI can show actual spend.
+
+## 8. Session lifecycle
+
+```
+          create            start                 pause
+  draft ─────────► ready ─────────► recording ◄──────────► paused
+                                      │  ▲ resume            │
+                               stop   │  └───────────────────┘
+                                      ▼
+                                  finalizing ──► completed
+                                      │ error        ▲
+                                      ▼              │ retry finalize
+                                   needs_attention ──┘
+  (process dies while recording/paused/finalizing) ──► interrupted ──► resume | finalize
+```
+
+- `SessionController` owns the FSM; transitions are persisted
+  (`meetings.status`) before side effects, and emitted as `session.state`.
+- One active session at a time (Phase 1).
+- **Recovery** on startup: any meeting in `recording|paused|finalizing` becomes
+  `interrupted`. The UI offers *Resume recording* (new `recording_span`) or
+  *Finish & summarise*. Finals are already durable; incremental notes are
+  rebuilt from the last persisted revision.
+- Recording consent reminder is shown on every start (dismissable per meeting
+  type, never globally silent by default). Persistent red recording indicator
+  in the window and title (and the menu-bar/dock badge once packaged).
+
+## 9. Data model (SQLite)
+
+```
+meetings(id PK uuid, title, meeting_type, template_id FK, status, mode,
+         created_at, started_at, ended_at, duration_ms, language,
+         transcription_provider, llm_provider, is_external_processing bool,
+         deleted_at NULL)
+recording_spans(id, meeting_id FK, started_at, ended_at, paused_ms)   -- pause/resume/recovery
+participants(id, meeting_id FK, display_name, email NULL, role NULL)
+speaker_assignments(meeting_id, source, speaker_label, participant_id FK NULL)
+transcript_segments(id INTEGER PK, meeting_id FK, source, speaker_label,
+         start_ms, end_ms, text, confidence NULL, provider, created_at,
+         edited_text NULL)
+transcript_fts  -- FTS5 external-content table on transcript_segments.text
+note_items(id, meeting_id FK, kind ENUM(discussion_point, decision, action_item,
+         open_question, risk, follow_up), text, origin ENUM(ai, user),
+         status, owner NULL, due_text NULL, due_date NULL, resolution NULL,
+         locked bool, deleted bool, created_at, updated_at, revision)
+note_evidence(note_id FK, segment_id FK)
+meeting_summaries(id, meeting_id FK, kind ENUM(rolling, final), body_md,
+         structured_json, model, prompt_version, created_at)
+manual_notes(meeting_id PK/FK, body_md, updated_at)        -- user's own notes, never AI-edited
+templates(id, slug, name, description, definition_json, is_builtin, version)
+settings(key PK, value_json, updated_at)                   -- non-secret settings
+audio_files(id, meeting_id FK, source, path, codec, bytes, expires_at)
+llm_calls(id, meeting_id FK, purpose, model, input_tokens, output_tokens,
+         cache_read_tokens, latency_ms, status, created_at)   -- no prompt content
+notes_revisions(id, meeting_id FK, revision, snapshot_json, created_at)
+meeting_fts      -- FTS5 over title, participants, summary, notes, manual notes
+```
+
+Phase 2 hooks (not created yet): `chunk_embeddings` (sqlite-vec),
+`chat_threads/chat_messages`, `commitments` view across meetings.
+
+Deletion: hard delete of a meeting cascades to segments, notes, evidence,
+summaries, audio files (unlinked on disk), FTS rows. Retention job runs on
+startup + daily: purge audio after *X* days (default: audio not kept), purge
+meetings after *Y* days (default: never).
+
+## 10. API surface (Phase 1)
+
+REST (`/api`, JSON, Pydantic models, token header):
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/devices` | input devices, default + hint matches |
+| GET/POST | `/meetings` | list (search `q`, filter type/date, sort, paginate) / create |
+| GET/PATCH/DELETE | `/meetings/{id}` | detail / edit title, type, participants / delete |
+| POST | `/meetings/{id}/session/{start,pause,resume,stop}` | lifecycle |
+| POST | `/meetings/{id}/session/finalize` | retry/force finalisation |
+| GET | `/meetings/{id}/transcript` | paginated segments |
+| GET/PATCH | `/meetings/{id}/notes`, `/notes/{note_id}` | AI notes; user edits lock items |
+| PUT | `/meetings/{id}/manual-notes` | user notes (debounced autosave) |
+| POST | `/meetings/{id}/notes/refresh` | on-demand incremental pass |
+| GET | `/meetings/{id}/export?format=md|txt|json` | exports (clipboard copy is client-side) |
+| GET/PATCH | `/settings` | non-secret settings |
+| PUT/DELETE | `/settings/credentials/{provider}` | write-only; GET returns `{configured: bool}` |
+| GET | `/templates` | template list (Phase 1: General only) |
+| GET | `/health` | readiness incl. model loaded, permissions |
+
+WebSocket `/ws/meetings/{id}`: server → client events
+`session.state`, `audio.level`, `source.status`, `transcript.interim`,
+`transcript.final`, `notes.delta`, `notes.status`, `warning`, `error`;
+each event has a monotonic `seq` so the client can resync via REST after
+reconnect.
+
+## 11. Frontend
+
+Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
+`/meetings/:id` (detail), `/templates`, `/settings`.
+
+- **Active meeting**: compact header (title inline-edit, mode chips, mic/system
+  meters with status dots, timer, Start/Pause/Resume/Stop, red REC badge);
+  resizable two-pane body — live transcript (virtualised list, interim line in
+  muted style, auto-scroll with "jump to live") | tabs: *AI notes* (sections,
+  evidence chips → scroll transcript) and *My notes* (markdown editor,
+  autosave). Collapses to a single column under ~720 px so it fits beside a
+  video call.
+- **History**: searchable, sortable table/cards with title, date, duration,
+  type, participants, summary preview; filters; delete with confirm.
+- **Detail**: tabs Summary · Transcript · Discussion · Decisions · Actions ·
+  Open questions · My notes; export menu (Markdown, Text, JSON, copy summary).
+- **Settings**: Audio, Transcription, AI, Credentials, Notes frequency,
+  Default template, Retention, Appearance; each provider shows a
+  **Local / External** badge.
+- Theme: system / light / dark via CSS variables.
+
+## 12. Security & privacy controls
+
+- Bind 127.0.0.1; per-launch bearer token injected into the served page;
+  strict CORS (none); WS origin check.
+- Secrets only in Keychain; never returned by the API; redaction filter on
+  logs scrubs `sk-` style tokens and known secret values.
+- Content logging off by default (`STENIVO_LOG_CONTENT=false`); logs record
+  ids, lengths, timings.
+- External processing is explicit: a meeting records which providers saw its
+  data; the start screen states "Audio stays on this Mac" vs "Audio is sent to
+  <provider>".
+- No auto-start, no calendar-triggered recording, no auto-sharing.
+- Data dir outside the repo; `.gitignore` additionally blocks `*.db`, audio,
+  `.env`, exports.
+
+## 13. Key risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| BlackHole setup friction; Multi-Output disables volume keys | Clear guided setup + watchdog (from IA); Core Audio tap helper in Phase 1.5 |
+| Local Whisper latency/CPU on long meetings | faster-whisper int8, `base` default, measured soak test; cloud provider opt-in |
+| Speaker identification quality | Source-based labels (reliable), diarization only when provider supports it, generic labels otherwise, user mapping |
+| Long sessions (2–4 h): memory, drift, sleep | Bounded queues, no in-RAM audio history, segment-level persistence, wall-clock + sample-clock timestamps, handle sleep/wake as device-loss |
+| LLM cost/latency growth | Delta-only windows, prompt caching, coalesced triggers, per-call token ledger, configurable models |
+| Hallucinated commitments | Evidence-required schema, null-unless-stated owner/due, validator, UI evidence links |
+| Prompt injection via transcript | Data delimiting, no tools, evidence-linked output |
+| Crash mid-meeting | Write-ahead persistence, WAL, startup recovery |
