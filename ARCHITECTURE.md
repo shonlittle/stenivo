@@ -172,9 +172,10 @@ device warm and avoids re-permission prompts). Stop = streams closed, queues
 ## 6. Transcription
 
 ```python
-class Transcriber(Protocol):          # batch: one utterance in, text out
+class Transcriber(Protocol):  # batch: one utterance in, text out
     name: str
     is_local: bool
+
     def transcribe(self, samples, *, language, prompt=None) -> TranscriptionResult: ...
 ```
 
