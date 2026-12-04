@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 
 import {
   applyTheme,
@@ -9,11 +9,35 @@ import {
   type ThemePreference,
 } from '../lib/theme'
 
+// One preference for the whole app, so the sidebar toggle and Settings agree.
+let current: ThemePreference | null = null
+const listeners = new Set<() => void>()
+
+function getPreference(): ThemePreference {
+  current ??= loadThemePreference()
+  return current
+}
+
+function setPreference(preference: ThemePreference) {
+  current = preference
+  saveThemePreference(preference)
+  for (const listener of listeners) listener()
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+/** Test seam: forget the cached preference (localStorage is re-read). */
+export function resetThemeStore() {
+  current = null
+}
+
 export function useTheme() {
-  const [preference, setPreference] = useState<ThemePreference>(loadThemePreference)
+  const preference = useSyncExternalStore(subscribe, getPreference)
 
   useEffect(() => {
-    saveThemePreference(preference)
     const update = () => applyTheme(resolveTheme(preference, systemPrefersDark()))
     update()
     if (preference !== 'system' || !window.matchMedia) return

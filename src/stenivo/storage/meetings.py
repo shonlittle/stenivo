@@ -22,9 +22,12 @@ from stenivo.domain.meeting import (
     MeetingQuery,
     MeetingUpdate,
     Participant,
+    ParticipantEdit,
     ParticipantIn,
     SortField,
     SortOrder,
+    Speaker,
+    SpeakerAssignmentIn,
     TranscriptPage,
     TranscriptSegmentOut,
 )
@@ -32,6 +35,7 @@ from stenivo.storage import models as m
 from stenivo.storage.db import Database
 from stenivo.storage.errors import ConflictError, InvalidReferenceError, NotFoundError
 from stenivo.storage.fts import to_fts_query
+from stenivo.storage.transcripts import GAP_PROVIDER
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +159,7 @@ class MeetingRepository:
                     .limit(limit + 1)
                 )
             )
+            names = await _speaker_names(session, meeting_id)
         more = len(rows) > limit
         rows = rows[:limit]
         return TranscriptPage(
@@ -167,6 +172,7 @@ class MeetingRepository:
                     end_ms=r.end_ms,
                     text=r.edited_text if r.edited_text is not None else r.text,
                     edited=r.edited_text is not None,
+                    speaker_name=names.get((r.source, r.speaker_label)),
                 )
                 for r in rows
             ],
@@ -189,9 +195,7 @@ class MeetingRepository:
                 if changes.get(field) is not None:
                     setattr(meeting, field, changes[field])
             if patch.participants is not None:
-                meeting.participants.clear()
-                await session.flush()
-                meeting.participants.extend(_participants(patch.participants))
+                _edit_participants(meeting, patch.participants)
             meeting.updated_at = datetime.now(UTC)
             await session.flush()
             await _reindex(session, meeting)
@@ -209,6 +213,77 @@ class MeetingRepository:
             await session.flush()
             await _reindex(session, meeting)
         return now
+
+    # -------------------------------------------------------------- speakers
+
+    async def speakers(self, meeting_id: str) -> list[Speaker]:
+        """Speaker labels heard in the transcript, with the user's matches."""
+        async with self._db.session() as session:
+            await _load(session, meeting_id)
+            heard = (
+                await session.execute(
+                    select(
+                        m.TranscriptSegment.source,
+                        m.TranscriptSegment.speaker_label,
+                        func.count(),
+                    )
+                    .where(
+                        m.TranscriptSegment.meeting_id == meeting_id,
+                        m.TranscriptSegment.provider != GAP_PROVIDER,
+                    )
+                    .group_by(m.TranscriptSegment.source, m.TranscriptSegment.speaker_label)
+                    .order_by(m.TranscriptSegment.source, m.TranscriptSegment.speaker_label)
+                )
+            ).all()
+            assigned = {
+                (a.source, a.speaker_label): a.participant_id
+                for a in await session.scalars(
+                    select(m.SpeakerAssignment).where(m.SpeakerAssignment.meeting_id == meeting_id)
+                )
+            }
+        return [
+            Speaker(
+                source=source,
+                speaker_label=label,
+                segments=count,
+                participant_id=assigned.get((source, label)),
+            )
+            for source, label, count in heard
+        ]
+
+    async def set_speakers(
+        self, meeting_id: str, assignments: Sequence[SpeakerAssignmentIn]
+    ) -> list[Speaker]:
+        """Match speaker labels to this meeting's participants (null clears a match)."""
+        async with self._db.session() as session, session.begin():
+            meeting = await _load(session, meeting_id)
+            own = {p.id for p in meeting.participants}
+            for a in assignments:
+                if a.participant_id is not None and a.participant_id not in own:
+                    raise InvalidReferenceError(
+                        f"Participant {a.participant_id} is not in this meeting"
+                    )
+                await session.execute(
+                    delete(m.SpeakerAssignment).where(
+                        m.SpeakerAssignment.meeting_id == meeting_id,
+                        m.SpeakerAssignment.source == a.source,
+                        m.SpeakerAssignment.speaker_label == a.speaker_label,
+                    )
+                )
+                if a.participant_id is not None:
+                    session.add(
+                        m.SpeakerAssignment(
+                            meeting_id=meeting_id,
+                            source=a.source,
+                            speaker_label=a.speaker_label,
+                            participant_id=a.participant_id,
+                        )
+                    )
+            meeting.updated_at = datetime.now(UTC)
+        logger.info(
+            "Speakers matched", extra={"meeting_id": meeting_id, "changes": len(assignments)}
+        )
+        return await self.speakers(meeting_id)
 
     # ---------------------------------------------------------------- delete
 
@@ -253,6 +328,41 @@ def _participants(items: Sequence[ParticipantIn]) -> list[m.Participant]:
         m.Participant(position=i, display_name=p.display_name, email=p.email, role=p.role)
         for i, p in enumerate(items)
     ]
+
+
+def _edit_participants(meeting: m.Meeting, edits: Sequence[ParticipantEdit]) -> None:
+    """Apply the edited list in place: kept ids stay (with their speaker links)."""
+    existing = {p.id: p for p in meeting.participants}
+    unknown = sorted(e.id for e in edits if e.id is not None and e.id not in existing)
+    if unknown:
+        raise InvalidReferenceError(f"Unknown participant: {unknown[0]}")
+    kept: list[m.Participant] = []
+    seen: set[int] = set()
+    for position, edit in enumerate(edits):
+        if edit.id is not None and edit.id not in seen:
+            seen.add(edit.id)
+            row = existing[edit.id]
+            row.display_name, row.email, row.role = edit.display_name, edit.email, edit.role
+            row.position = position
+        else:
+            row = m.Participant(
+                position=position, display_name=edit.display_name, email=edit.email, role=edit.role
+            )
+        kept.append(row)
+    meeting.participants[:] = kept  # delete-orphan removes the rest; links go null
+
+
+async def _speaker_names(session: AsyncSession, meeting_id: str) -> dict[tuple[str, str], str]:
+    rows = await session.execute(
+        select(
+            m.SpeakerAssignment.source,
+            m.SpeakerAssignment.speaker_label,
+            m.Participant.display_name,
+        )
+        .join(m.Participant, m.Participant.id == m.SpeakerAssignment.participant_id)
+        .where(m.SpeakerAssignment.meeting_id == meeting_id)
+    )
+    return {(source, label): name for source, label, name in rows}
 
 
 async def _load(session: AsyncSession, meeting_id: str) -> m.Meeting:

@@ -4,8 +4,8 @@
 >
 > **Current state:** Architecture approved 2026-12-03 with all recommended
 > options (D1–D5, D7–D9). D6 (cloud STT vendor) is still open and only blocks M3b.
-> M0–M5 merged (PRs #1–#6). M6 complete on branch `m6-post-meeting`; M3b waits
-> for D6; M7 next.
+> M0–M6 merged (PRs #1–#7). M7 complete on branch `m7-history-settings`; M3b
+> waits for D6; M8 next.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -231,7 +231,7 @@ reads the summary and downloads the Markdown export). The live eval has not
 been run here (no API key in this environment).
 
 
-### M7 — History, detail, settings ☐
+### M7 — History, detail, settings ☑
 Tasks: history list (search, sort, filter, preview, delete), meeting detail
 tabs, participant editing & speaker-label mapping, settings screens (devices,
 providers, model, credentials, frequency, default template, retention, theme),
@@ -241,6 +241,25 @@ functional; changing providers takes effect on the next meeting; retention
 deletes audio/meetings on schedule.
 Tests: API + component tests per screen, Playwright: create → record (fake) →
 stop → find in history → export → delete.
+Delivered: History (full-text search, type/status/date filters, sort, pages,
+summary preview, delete with confirm; filters kept in the URL). After Stop the
+meeting page becomes a tabbed detail view (AI notes, Transcript, My notes,
+People, Details) with Export and Delete. People: participants are edited in
+place (an `id` keeps a participant and its speaker matches) and each speaker
+label heard can be matched to one; the transcript, Markdown/text/JSON exports
+show the name (export schema unchanged). Settings screen: default devices,
+echo gate, transcription provider and Whisper size (switching sizes no longer
+needs a restart and never affects a meeting already recording), AI provider,
+write-only API key (Keychain), models, notes frequency, default template,
+retention, theme (one shared preference). `/api/info` now reports the
+providers chosen in Settings. Retention: the current settings decide (so a
+shorter period applies to older audio), audio of meetings still recording or
+summarising is kept, `GET /api/retention` + `/preview` + `POST /run`, the job
+wakes right after a retention change, and the UI previews and confirms any
+change that would delete data. Templates screen: General (read-only) plus
+the coming-soon list. Saving `null` resets a setting to its default, so audio
+retention offers periods up to 10 years rather than "forever". Tests: 329
+backend (+2 slow, +1 live eval), 67 frontend, 2 Playwright e2e.
 
 ### M8 — Hardening & packaging ☐
 Tasks: 3-hour soak test (memory, CPU, latency), sleep/wake handling,
@@ -281,3 +300,4 @@ MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile compa
 | 2026-12-03 | M3 CI formatting fix pushed. M4 (session lifecycle, live meeting UI) implemented and checked in the browser and Playwright. |
 | 2026-12-03 | PR #4 and #5 merged. M5 (incremental AI notes) implemented and checked in the browser with the demo provider. |
 | 2026-12-03 | PR #6 merged. M6 (post-meeting summary, consolidation, retry, exports) implemented and checked in the browser, including the no-key failure and retry. |
+| 2026-12-04 | PR #7 merged. M7 (history, meeting detail, people and speakers, settings, retention, templates) implemented and checked in the browser and Playwright. |

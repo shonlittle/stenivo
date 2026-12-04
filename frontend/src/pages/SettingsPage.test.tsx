@@ -1,0 +1,138 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it } from 'vitest'
+
+import { APP_INFO, DEVICES, GENERAL, RETENTION, SETTINGS, mockApi } from '../test/api'
+import { SettingsPage } from './SettingsPage'
+
+const READY = { provider: 'faster-whisper', is_local: true, model: 'base', state: 'ready' }
+
+function routes(overrides: Record<string, unknown> = {}) {
+  return {
+    'GET /info': APP_INFO,
+    'GET /devices': DEVICES,
+    'GET /transcription': READY,
+    'GET /settings/credentials': [{ provider: 'anthropic', configured: false, source: 'none' }],
+    'GET /settings': SETTINGS,
+    'GET /retention': RETENTION,
+    'GET /templates': [GENERAL],
+    'PATCH /settings': (init: RequestInit | undefined) => ({
+      ...SETTINGS,
+      values: { ...SETTINGS.values, ...(JSON.parse(String(init?.body)) as object) },
+    }),
+    ...overrides,
+  }
+}
+
+function renderPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <SettingsPage />
+    </QueryClientProvider>,
+  )
+}
+
+const patches = (calls: { method: string; url: string; body: unknown }[]) =>
+  calls.filter((c) => c.method === 'PATCH').map((c) => c.body)
+
+describe('SettingsPage', () => {
+  it('saves a choice immediately and says when it applies', async () => {
+    const { calls } = mockApi(routes())
+    renderPage()
+    await userEvent.selectOptions(
+      await screen.findByLabelText('Model for the final summary'),
+      'claude-sonnet-5-5',
+    )
+    expect(patches(calls)).toEqual([{ final_model: 'claude-sonnet-5-5' }])
+    expect(await screen.findByText('Saved')).toBeInTheDocument()
+
+    await userEvent.selectOptions(screen.getByLabelText('Speech model'), 'small')
+    expect(patches(calls).at(-1)).toEqual({ whisper_model: 'small' })
+    expect(await screen.findByText('Saved — applies to the next recording')).toBeInTheDocument()
+  })
+
+  it('saves numbers on blur and rejects out-of-range values', async () => {
+    const { calls } = mockApi(routes())
+    renderPage()
+    const interval = await screen.findByLabelText('Update notes every (seconds)')
+    await userEvent.clear(interval)
+    await userEvent.type(interval, '5')
+    await userEvent.tab()
+    expect(patches(calls)).toEqual([])
+    expect(interval).toHaveValue(90)
+    await userEvent.clear(interval)
+    await userEvent.type(interval, '120{Enter}')
+    expect(patches(calls)).toEqual([{ notes_interval_seconds: 120 }])
+  })
+
+  it('shows environment-locked settings as read-only', async () => {
+    mockApi(routes({ 'GET /settings': { ...SETTINGS, locked: ['llm_provider'] } }))
+    renderPage()
+    expect(await screen.findByLabelText(/^Provider\s*Set by the environment/)).toBeDisabled()
+  })
+
+  it('saves the API key write-only and never shows it', async () => {
+    let configured = false
+    const { calls } = mockApi(
+      routes({
+        'GET /settings/credentials': () => [
+          { provider: 'anthropic', configured, source: configured ? 'keychain' : 'none' },
+        ],
+        'PUT /settings/credentials/anthropic': () => {
+          configured = true
+          return null
+        },
+      }),
+    )
+    renderPage()
+    const input = await screen.findByLabelText('Anthropic API key')
+    expect(input).toHaveAttribute('type', 'password')
+    await userEvent.type(input, 'sk-ant-test-0000000000')
+    await userEvent.click(screen.getByRole('button', { name: 'Save key' }))
+    expect(await screen.findByText('Key saved to Keychain')).toBeInTheDocument()
+    expect(input).toHaveValue('')
+    expect(screen.getByText('Saved in Keychain')).toBeInTheDocument()
+    const put = calls.find((c) => c.method === 'PUT')
+    expect(put?.body).toEqual({ api_key: 'sk-ant-test-0000000000' })
+  })
+
+  it('confirms before a retention change deletes meetings', async () => {
+    const { calls } = mockApi(routes({ 'GET /retention/preview': { audio_files: 2, meetings: 3 } }))
+    renderPage()
+    await userEvent.selectOptions(
+      await screen.findByLabelText('Delete completed meetings after'),
+      '30',
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Delete old data now?' })
+    expect(dialog).toHaveTextContent('3 completed meetings')
+    expect(dialog).toHaveTextContent('2 raw audio files')
+    expect(patches(calls)).toEqual([])
+    const preview = calls.find((c) => c.url.startsWith('/api/retention/preview'))
+    expect(preview?.url).toContain('meeting_retention_days=30')
+    expect(preview?.url).toContain('audio_retention_days=7')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(patches(calls)).toEqual([])
+    await userEvent.selectOptions(screen.getByLabelText('Delete completed meetings after'), '30')
+    await userEvent.click(await screen.findByRole('button', { name: 'Save and delete' }))
+    await waitFor(() => expect(patches(calls)).toEqual([{ meeting_retention_days: 30 }]))
+  })
+
+  it('saves retention right away when nothing would be deleted', async () => {
+    const { calls } = mockApi(routes({ 'GET /retention/preview': { audio_files: 0, meetings: 0 } }))
+    renderPage()
+    await userEvent.selectOptions(await screen.findByLabelText('Delete raw audio after'), '30')
+    await waitFor(() => expect(patches(calls)).toEqual([{ audio_retention_days: 30 }]))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('switches the theme for the whole app', async () => {
+    mockApi(routes())
+    renderPage()
+    await userEvent.click(await screen.findByRole('radio', { name: 'Dark' }))
+    expect(document.documentElement).toHaveClass('dark')
+    expect(localStorage.getItem('stenivo.theme')).toBe('dark')
+  })
+})

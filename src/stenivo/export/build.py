@@ -42,7 +42,7 @@ async def build_export(
                 start_ms=s.start_ms,
                 end_ms=s.end_ms,
                 source=s.source,
-                speaker=s.speaker_label,
+                speaker=s.speaker_name or s.speaker_label,
                 text=s.text,
                 edited=s.edited,
             )

@@ -1,5 +1,7 @@
 /** Shapes of the backend API (mirrors the Pydantic models). */
 
+import type { ThemePreference } from './theme'
+
 export type MeetingStatus =
   'draft' | 'recording' | 'paused' | 'finalizing' | 'completed' | 'needs_attention' | 'interrupted'
 
@@ -37,6 +39,7 @@ export interface MeetingDetail {
   mode: RecordingMode
   status: MeetingStatus
   template_id: string | null
+  language: string
   created_at: string
   started_at: string | null
   ended_at: string | null
@@ -44,6 +47,7 @@ export interface MeetingDetail {
   participants: Participant[]
   manual_notes: string
   transcription_provider: string | null
+  llm_provider: string | null
   used_external_processing: boolean
   counts: { transcript_segments: number; notes: number; action_items: number }
 }
@@ -103,6 +107,8 @@ export interface TranscriptSegment {
   end_ms: number
   text: string
   edited: boolean
+  /** The participant the user matched to this speaker label, if any. */
+  speaker_name?: string | null
 }
 
 export interface TranscriptPage {
@@ -183,4 +189,111 @@ export interface NotePatch {
   owner?: string
   due_text?: string
   status?: ActionStatus
+}
+
+export interface ParticipantEdit {
+  id?: number
+  display_name: string
+  email?: string | null
+  role?: string | null
+}
+
+export interface Speaker {
+  source: SourceName
+  speaker_label: string
+  segments: number
+  participant_id: number | null
+}
+
+export interface MeetingListItem {
+  id: string
+  title: string
+  meeting_type: MeetingType
+  mode: RecordingMode
+  status: MeetingStatus
+  created_at: string
+  started_at: string | null
+  ended_at: string | null
+  duration_ms: number
+  participants: string[]
+  summary_preview: string | null
+}
+
+export interface MeetingList {
+  items: MeetingListItem[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export type SortField = 'relevance' | 'created_at' | 'started_at' | 'title' | 'duration'
+
+export interface MeetingQuery {
+  q?: string
+  meeting_type?: MeetingType
+  status?: MeetingStatus
+  date_from?: string
+  date_to?: string
+  sort?: SortField
+  order?: 'asc' | 'desc'
+  limit?: number
+  offset?: number
+}
+
+export interface UserSettings {
+  mic_device_name: string | null
+  system_device_name: string | null
+  system_device_hint: string
+  echo_gate_seconds: number
+  stt_provider: 'local' | 'cloud' | 'fake'
+  whisper_model: 'tiny' | 'base' | 'small' | 'medium' | 'large-v3'
+  llm_provider: 'anthropic' | 'fake'
+  incremental_model: string
+  final_model: string
+  notes_interval_seconds: number
+  notes_min_new_words: number
+  default_template_id: string
+  keep_raw_audio: boolean
+  audio_retention_days: number | null
+  meeting_retention_days: number | null
+  theme: ThemePreference
+}
+
+export interface SettingsView {
+  values: UserSettings
+  /** Set by the environment; read-only in the app. */
+  locked: (keyof UserSettings)[]
+}
+
+export interface CredentialStatus {
+  provider: string
+  configured: boolean
+  source: 'keychain' | 'environment' | 'none'
+}
+
+export interface RetentionStatus {
+  last_run_at: string | null
+  audio_files_deleted: number
+  meetings_deleted: number
+  next_run_at: string | null
+}
+
+export interface RetentionPreview {
+  audio_files: number
+  meetings: number
+}
+
+export interface TemplateSection {
+  kind: NoteKind
+  title: string
+  guidance: string
+}
+
+export interface Template {
+  id: string
+  name: string
+  description: string
+  is_builtin: boolean
+  version: number
+  definition: { summary_guidance: string; sections: TemplateSection[] }
 }

@@ -371,9 +371,14 @@ over transcript text).
 
 Deletion: hard delete of a meeting cascades to segments, notes, evidence,
 summaries, audio files (unlinked on disk, only inside the data directory),
-FTS rows. A meeting cannot be deleted while recording or paused. Retention
-job runs on startup + daily: purge expired audio files (default: audio not
-kept), purge **completed** meetings after *Y* days (default: never).
+FTS rows. A meeting cannot be deleted while recording, paused or finalizing.
+Retention job runs on startup, daily, and right after a retention setting
+changes: delete raw audio older than *X* days (default 7; audio is only kept
+when *Keep raw audio* is on) and **completed** meetings older than *Y* days
+(default: never). The current settings decide, so shortening retention also
+applies to older data; the UI previews the counts and asks before saving a
+change that would delete anything. Audio of a meeting still recording or being
+summarised is never touched.
 
 Settings resolve as environment (locked, read-only in the UI) > saved in the
 `settings` table > default. API keys resolve as Keychain > environment
@@ -387,18 +392,22 @@ REST (`/api`, JSON, Pydantic models, token header):
 |---|---|---|
 | GET | `/devices` | input devices, default + hint matches |
 | GET/POST | `/meetings` | list (search `q`, filter type/date, sort, paginate) / create |
-| GET/PATCH/DELETE | `/meetings/{id}` | detail / edit title, type, participants / delete |
+| GET/PATCH/DELETE | `/meetings/{id}` | detail / edit title, type, participants (an `id` keeps a participant and its speaker matches) / delete |
+| GET/PUT | `/meetings/{id}/speakers` | speaker labels heard (with line counts) / match a label to a participant (`null` clears) |
 | GET | `/session` | which meeting is recording (global indicator) |
 | GET | `/meetings/{id}/session` | status, elapsed time, sources, allowed actions |
 | POST | `/meetings/{id}/session/{start,pause,resume,stop}` | lifecycle (start takes optional devices) |
 | POST | `/meetings/{id}/session/finish` | finish an interrupted / failed meeting |
-| GET | `/meetings/{id}/transcript` | paginated segments |
+| GET | `/meetings/{id}/transcript` | paginated segments, with `speaker_name` where the label is matched |
 | GET | `/meetings/{id}/notes` | notes, rolling summary, final summary, status, token usage |
 | POST/PATCH/DELETE | `/meetings/{id}/notes`, `/notes/{note_id}` | user add/edit (locks) / delete (tombstone) |
 | PUT | `/meetings/{id}/manual-notes` | user notes (debounced autosave) |
 | POST | `/meetings/{id}/notes/refresh` | on-demand incremental pass (202; coalesces) |
 | GET | `/meetings/{id}/export?format=md|txt|json&summary_only=` | download (dated filename); `summary_only` leaves out my notes and transcript (*Copy summary*) |
-| GET/PATCH | `/settings` | non-secret settings |
+| GET/PATCH | `/settings` | non-secret settings (a retention change wakes the retention job) |
+| GET | `/retention`, `/retention/preview?audio_retention_days=&meeting_retention_days=` | last run and its counts / what those settings would delete now (counts only) |
+| POST | `/retention/run` | clean up now |
+| GET | `/info` | app version and where the *next* meeting is processed (from Settings) |
 | PUT/DELETE | `/settings/credentials/{provider}` | write-only; GET returns `{configured: bool}` |
 | GET | `/templates` | template list (Phase 1: General only) |
 | GET | `/health` | readiness incl. model loaded, permissions |
@@ -426,14 +435,24 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
   evidence chips → scroll transcript) and *My notes* (markdown editor,
   autosave). Collapses to a single column under ~720 px so it fits beside a
   video call.
-- **History**: searchable, sortable table/cards with title, date, duration,
-  type, participants, summary preview; filters; delete with confirm.
-- **Detail**: tabs Summary · Transcript · Discussion · Decisions · Actions ·
-  Open questions · My notes; export menu (Markdown, Text, JSON, copy summary).
-- **Settings**: Audio, Transcription, AI, Credentials, Notes frequency,
-  Default template, Retention, Appearance; each provider shows a
-  **Local / External** badge.
-- Theme: system / light / dark via CSS variables.
+- **History**: search (debounced, full text), filters (type, status, date
+  range), sort, pages of 25, summary preview, delete with confirm. Filters
+  live in the URL so Back returns to the same list.
+- **Detail** (after Stop: finalizing, completed, needs attention): tabs
+  AI notes (final summary + sections, evidence → Transcript tab) ·
+  Transcript · My notes · People (participants, speaker matching) · Details;
+  Export menu and Delete.
+- **Settings**: Audio (default devices, echo gate), Transcription (provider,
+  Whisper size + download), AI notes (provider, write-only API key, models,
+  frequency, default template), Retention (preview + confirm), Appearance.
+  Each field saves on change; environment-locked fields are read-only. Device
+  and model changes apply to the next recording; a meeting in progress keeps
+  the Whisper model it started with.
+- **Templates**: the built-in General template (read-only) and the
+  specialised templates marked as coming soon.
+- Theme: system / light / dark via CSS variables; one shared preference for
+  the sidebar toggle and Settings (stored locally, so it applies before the
+  backend answers).
 
 ## 12. Security & privacy controls
 

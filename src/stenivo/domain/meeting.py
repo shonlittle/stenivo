@@ -32,6 +32,12 @@ class Participant(ParticipantIn):
     id: int
 
 
+class ParticipantEdit(ParticipantIn):
+    """A participant in an edit: ``id`` keeps an existing one (and its speaker links)."""
+
+    id: int | None = None
+
+
 class MeetingCreate(_Model):
     title: Title | None = None  # server generates a dated default
     meeting_type: MeetingType = MeetingType.GENERAL
@@ -48,7 +54,7 @@ class MeetingUpdate(_Model):
     meeting_type: MeetingType | None = None
     mode: RecordingMode | None = None
     template_id: str | None = None
-    participants: list[ParticipantIn] | None = Field(default=None, max_length=MAX_PARTICIPANTS)
+    participants: list[ParticipantEdit] | None = Field(default=None, max_length=MAX_PARTICIPANTS)
 
 
 class MeetingListItem(_Model):
@@ -137,8 +143,32 @@ class TranscriptSegmentOut(_Model):
     end_ms: int
     text: str
     edited: bool
+    speaker_name: str | None = None  # the participant the user matched to this label
 
 
 class TranscriptPage(_Model):
     items: list[TranscriptSegmentOut]
     next_after_id: int | None
+
+
+SpeakerSource = Annotated[str, StringConstraints(pattern=r"^(mic|system)$")]
+SpeakerLabel = Annotated[str, StringConstraints(min_length=1, max_length=64)]
+
+
+class Speaker(_Model):
+    """A speaker label heard in the transcript and who the user says it is."""
+
+    source: str
+    speaker_label: str
+    segments: int
+    participant_id: int | None
+
+
+class SpeakerAssignmentIn(_Model):
+    source: SpeakerSource
+    speaker_label: SpeakerLabel
+    participant_id: int | None  # null clears the match
+
+
+class SpeakersUpdate(_Model):
+    assignments: list[SpeakerAssignmentIn] = Field(max_length=200)

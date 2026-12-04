@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter
 from pydantic import BaseModel
 
 from stenivo import __version__
-from stenivo.config import Settings
+from stenivo.api.deps import ServicesDep
 
 router = APIRouter(prefix="/api", tags=["system"])
 
@@ -39,14 +39,15 @@ async def health() -> Health:
 
 
 @router.get("/info")
-async def info(request: Request) -> AppInfo:
-    settings: Settings = request.app.state.settings
+async def info(services: ServicesDep) -> AppInfo:
+    """Providers the next meeting will use (Settings, or the environment if locked)."""
+    user = (await services.settings.get()).values
     return AppInfo(
         version=__version__,
         processing=ProcessingInfo(
-            transcription_provider=settings.stt_provider,
-            transcription_is_local=settings.stt_provider != "cloud",
-            llm_provider=settings.llm_provider,
-            llm_is_local=settings.llm_provider == "fake",
+            transcription_provider=user.stt_provider,
+            transcription_is_local=user.stt_provider != "cloud",
+            llm_provider=user.llm_provider,
+            llm_is_local=user.llm_provider == "fake",
         ),
     )

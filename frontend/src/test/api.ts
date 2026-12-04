@@ -55,3 +55,47 @@ export const DEVICES = {
   default_mic: 'Built-in Mic',
   suggested_system: 'BlackHole 2ch',
 }
+
+export const SETTINGS = {
+  values: {
+    mic_device_name: null,
+    system_device_name: null,
+    system_device_hint: 'blackhole',
+    echo_gate_seconds: 0.5,
+    stt_provider: 'local',
+    whisper_model: 'base',
+    llm_provider: 'anthropic',
+    incremental_model: 'claude-opus-5-5',
+    final_model: 'claude-opus-5-5',
+    notes_interval_seconds: 90,
+    notes_min_new_words: 150,
+    default_template_id: 'general',
+    keep_raw_audio: false,
+    audio_retention_days: 7,
+    meeting_retention_days: null,
+    theme: 'system',
+  },
+  locked: [] as string[],
+}
+
+export const RETENTION = {
+  last_run_at: null,
+  audio_files_deleted: 0,
+  meetings_deleted: 0,
+  next_run_at: null,
+}
+
+export const GENERAL = {
+  id: 'general',
+  name: 'General meeting',
+  description: 'Summary, decisions, action items.',
+  is_builtin: true,
+  version: 1,
+  definition: {
+    summary_guidance: 'A short executive summary.',
+    sections: [
+      { kind: 'decision', title: 'Decisions', guidance: 'Only explicit decisions.' },
+      { kind: 'action_item', title: 'Action items', guidance: '' },
+    ],
+  },
+}

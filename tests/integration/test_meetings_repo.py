@@ -12,6 +12,7 @@ from stenivo.domain.meeting import (
     MeetingCreate,
     MeetingQuery,
     MeetingUpdate,
+    ParticipantEdit,
     ParticipantIn,
     SortField,
     SortOrder,
@@ -88,7 +89,7 @@ async def test_update_title_type_and_replace_participants(services: Services) ->
         MeetingUpdate(
             title="New",
             meeting_type=MeetingType.STANDUP,
-            participants=[ParticipantIn(display_name="B"), ParticipantIn(display_name="C")],
+            participants=[ParticipantEdit(display_name="B"), ParticipantEdit(display_name="C")],
         ),
     )
     assert detail.title == "New"
