@@ -1,21 +1,25 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Loader2, WifiOff } from 'lucide-react'
+import { AlertTriangle, Loader2, Trash2, WifiOff } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { Group, Panel, Separator } from 'react-resizable-panels'
-import { useLocation, useParams } from 'react-router'
+import { useLocation, useNavigate, useParams } from 'react-router'
 
 import { AiNotesPanel } from '../components/AiNotesPanel'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 import { ConsentDialog } from '../components/ConsentDialog'
 import { ExportMenu } from '../components/ExportMenu'
 import { LevelMeter } from '../components/LevelMeter'
 import { ManualNotes } from '../components/ManualNotes'
+import { PeoplePanel } from '../components/PeoplePanel'
 import { RecordingBadge, SessionControls } from '../components/SessionControls'
 import { TranscriptView } from '../components/TranscriptView'
 import { useLiveMeeting } from '../hooks/useLiveMeeting'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useNow } from '../hooks/useNow'
+import { formatDateTime, formatDuration } from '../lib/format'
 import { elapsedMs, formatClock } from '../lib/live'
 import {
+  deleteMeeting,
   deleteNote,
   getMeeting,
   patchNote,
@@ -23,7 +27,28 @@ import {
   renameMeeting,
   sessionAction,
 } from '../lib/meetings'
-import type { MeetingDetail, NotePatch, SessionAction, SourceName } from '../lib/types'
+import {
+  MEETING_TYPES,
+  type MeetingDetail,
+  type MeetingStatus,
+  type NotePatch,
+  type SessionAction,
+  type SourceName,
+} from '../lib/types'
+
+type TabKey = 'transcript' | 'ai' | 'notes' | 'people' | 'details'
+
+const TAB_LABELS: Record<TabKey, string> = {
+  transcript: 'Transcript',
+  ai: 'AI notes',
+  notes: 'My notes',
+  people: 'People',
+  details: 'Details',
+}
+
+/** After recording ends the page becomes a tabbed review of the meeting. */
+const REVIEW = new Set<MeetingStatus>(['finalizing', 'completed', 'needs_attention'])
+const REVIEW_TABS: TabKey[] = ['ai', 'transcript', 'notes', 'people', 'details']
 
 const SOURCES_BY_MODE: Record<string, SourceName[]> = {
   virtual: ['mic', 'system'],
@@ -47,20 +72,25 @@ export function MeetingPage() {
 
 function Meeting({ meeting }: { meeting: MeetingDetail }) {
   const location = useLocation()
+  const navigate = useNavigate()
   const client = useQueryClient()
-  const { state, connection, applySnapshot, reloadNotes } = useLiveMeeting(meeting.id)
+  const { state, connection, applySnapshot, reloadNotes, reloadTranscript } = useLiveMeeting(
+    meeting.id,
+  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(
     (location.state as { error?: string } | null)?.error ?? null,
   )
   const [consentOpen, setConsentOpen] = useState(false)
-  const [tab, setTab] = useState<'transcript' | 'ai' | 'notes'>('transcript')
+  const [tab, setTab] = useState<TabKey>(REVIEW.has(meeting.status) ? 'ai' : 'transcript')
   const narrow = useMediaQuery('(max-width: 720px)')
   const [highlight, setHighlight] = useState<{ id: number } | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
 
   const snapshot = state.snapshot
   const status = snapshot?.status ?? meeting.status
   const recording = status === 'recording'
+  const review = REVIEW.has(status)
   const now = useNow(recording && Boolean(snapshot?.live))
 
   const run = async (action: SessionAction) => {
@@ -101,8 +131,22 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
   const segmentStart = useCallback((id: number) => startById.get(id), [startById])
 
   const jump = (segmentId: number) => {
-    if (narrow) setTab('transcript')
+    if (narrow || review) setTab('transcript')
     setHighlight({ id: segmentId })
+  }
+
+  const remove = async () => {
+    setBusy(true)
+    try {
+      await deleteMeeting(meeting.id)
+      client.removeQueries({ queryKey: ['meeting', meeting.id] })
+      void client.invalidateQueries({ queryKey: ['meetings'] })
+      void navigate('/meetings')
+    } catch (e) {
+      setError((e as Error).message)
+      setConfirmDelete(false)
+      setBusy(false)
+    }
   }
 
   const onPatch = async (noteId: number, patch: NotePatch) => {
@@ -160,6 +204,18 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
         </div>
         <div className="ml-auto flex items-center gap-2">
           {status !== 'draft' && <ExportMenu meetingId={meeting.id} />}
+          {review && (
+            <button
+              type="button"
+              aria-label="Delete meeting"
+              title={status === 'finalizing' ? 'Wait until the summary is written' : 'Delete'}
+              disabled={busy || status === 'finalizing'}
+              onClick={() => setConfirmDelete(true)}
+              className="rounded-md border border-border p-1.5 text-muted hover:text-recording disabled:opacity-40"
+            >
+              <Trash2 aria-hidden className="size-4" />
+            </button>
+          )}
           {snapshot && (
             <SessionControls
               status={status}
@@ -208,9 +264,26 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
       </div>
 
       <div className="min-h-0 flex-1">
-        {narrow ? (
+        {review ? (
           <div className="flex h-full flex-col">
-            <Tabs tab={tab} onChange={setTab} />
+            <Tabs tabs={REVIEW_TABS} tab={tab} onChange={setTab} />
+            <div className="mx-auto min-h-0 w-full max-w-4xl flex-1">
+              {
+                {
+                  ai: aiNotes,
+                  transcript,
+                  notes,
+                  people: (
+                    <PeoplePanel meeting={meeting} onChanged={() => void reloadTranscript()} />
+                  ),
+                  details: <Details meeting={meeting} status={status} />,
+                }[tab]
+              }
+            </div>
+          </div>
+        ) : narrow ? (
+          <div className="flex h-full flex-col">
+            <Tabs tabs={['transcript', 'ai', 'notes']} tab={tab} onChange={setTab} />
             <div className="min-h-0 flex-1">
               {tab === 'transcript' ? transcript : tab === 'ai' ? aiNotes : notes}
             </div>
@@ -223,13 +296,32 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
             <Separator className="w-1 bg-border transition-colors hover:bg-accent" />
             <Panel defaultSize="42" minSize="25">
               <div className="flex h-full flex-col">
-                <Tabs tab={tab === 'transcript' ? 'ai' : tab} onChange={setTab} hideTranscript />
+                <Tabs
+                  tabs={['ai', 'notes']}
+                  tab={tab === 'notes' ? 'notes' : 'ai'}
+                  onChange={setTab}
+                />
                 <div className="min-h-0 flex-1">{tab === 'notes' ? notes : aiNotes}</div>
               </div>
             </Panel>
           </Group>
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirmDelete}
+        title="Delete this meeting?"
+        confirmLabel="Delete"
+        danger
+        busy={busy}
+        onConfirm={() => void remove()}
+        onCancel={() => setConfirmDelete(false)}
+      >
+        <p>
+          Its transcript, notes, summary and any recorded audio are deleted from this Mac. This
+          cannot be undone.
+        </p>
+      </ConfirmDialog>
 
       <ConsentDialog
         open={consentOpen}
@@ -242,38 +334,62 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
 }
 
 function Tabs({
+  tabs,
   tab,
   onChange,
-  hideTranscript = false,
 }: {
-  tab: 'transcript' | 'ai' | 'notes'
-  onChange: (t: 'transcript' | 'ai' | 'notes') => void
-  hideTranscript?: boolean
+  tabs: TabKey[]
+  tab: TabKey
+  onChange: (t: TabKey) => void
 }) {
-  const all = [
-    ['transcript', 'Transcript'],
-    ['ai', 'AI notes'],
-    ['notes', 'My notes'],
-  ] as const
   return (
     <div role="tablist" className="flex gap-1 border-b border-border px-3">
-      {all
-        .filter(([key]) => !(hideTranscript && key === 'transcript'))
-        .map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={tab === key}
-            onClick={() => onChange(key)}
-            className={`border-b-2 px-2 py-2 text-sm ${
-              tab === key ? 'border-accent font-medium text-text' : 'border-transparent text-muted'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
+      {tabs.map((key) => (
+        <button
+          key={key}
+          type="button"
+          role="tab"
+          aria-selected={tab === key}
+          onClick={() => onChange(key)}
+          className={`border-b-2 px-2 py-2 text-sm ${
+            tab === key ? 'border-accent font-medium text-text' : 'border-transparent text-muted'
+          }`}
+        >
+          {TAB_LABELS[key]}
+        </button>
+      ))}
     </div>
+  )
+}
+
+function Details({ meeting, status }: { meeting: MeetingDetail; status: MeetingStatus }) {
+  const rows: [string, string][] = [
+    ['Type', MEETING_TYPES.find(([v]) => v === meeting.meeting_type)?.[1] ?? meeting.meeting_type],
+    ['Created', formatDateTime(meeting.created_at)],
+    ['Started', meeting.started_at ? formatDateTime(meeting.started_at) : '—'],
+    ['Ended', meeting.ended_at ? formatDateTime(meeting.ended_at) : '—'],
+    ['Duration', formatDuration(meeting.duration_ms)],
+    ['Status', status.replace('_', ' ')],
+    ['Transcript lines', String(meeting.counts.transcript_segments)],
+    ['Notes', `${meeting.counts.notes} (${meeting.counts.action_items} action items)`],
+    ['Transcription', meeting.transcription_provider ?? '—'],
+    ['AI notes', meeting.llm_provider ?? '—'],
+    [
+      'Processing',
+      meeting.used_external_processing
+        ? 'Some data was sent to an external provider'
+        : 'Everything stayed on this Mac',
+    ],
+  ]
+  return (
+    <dl className="grid h-full grid-cols-[10rem_1fr] content-start gap-x-4 gap-y-2 overflow-y-auto px-4 py-3 text-sm">
+      {rows.map(([label, value]) => (
+        <div key={label} className="contents">
+          <dt className="text-muted">{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
   )
 }
 

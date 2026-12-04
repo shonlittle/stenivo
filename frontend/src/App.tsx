@@ -1,9 +1,12 @@
 import { Navigate, Route, Routes } from 'react-router'
 
 import { AppShell } from './components/AppShell'
+import { HistoryPage } from './pages/HistoryPage'
 import { MeetingPage } from './pages/MeetingPage'
 import { NewMeetingPage } from './pages/NewMeetingPage'
 import { Placeholder } from './pages/Placeholder'
+import { SettingsPage } from './pages/SettingsPage'
+import { TemplatesPage } from './pages/TemplatesPage'
 
 export function App() {
   return (
@@ -13,36 +16,9 @@ export function App() {
         <Route path="meetings/new" element={<NewMeetingPage />} />
         <Route path="meetings/:id/live" element={<MeetingPage />} />
         <Route path="meetings/:id" element={<MeetingPage />} />
-        <Route
-          path="meetings"
-          element={
-            <Placeholder
-              title="Meeting History"
-              description="Search, sort and reopen past meetings."
-              milestone="M7"
-            />
-          }
-        />
-        <Route
-          path="templates"
-          element={
-            <Placeholder
-              title="Templates"
-              description="Meeting templates shape what Stenivo extracts. General is the default."
-              milestone="M7"
-            />
-          }
-        />
-        <Route
-          path="settings"
-          element={
-            <Placeholder
-              title="Settings"
-              description="Audio devices, providers, models, credentials, retention and theme."
-              milestone="M7"
-            />
-          }
-        />
+        <Route path="meetings" element={<HistoryPage />} />
+        <Route path="templates" element={<TemplatesPage />} />
+        <Route path="settings" element={<SettingsPage />} />
         <Route
           path="*"
           element={

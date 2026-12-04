@@ -110,5 +110,10 @@ export function useLiveMeeting(meetingId: string) {
     dispatch({ kind: 'notes', notes: await getNotes(meetingId) })
   }, [meetingId])
 
-  return { state, connection, applySnapshot, reloadNotes }
+  /** Re-read the whole transcript, e.g. after speakers were matched to names. */
+  const reloadTranscript = useCallback(async () => {
+    dispatch({ kind: 'segments', segments: (await getTranscriptAfter(meetingId, 0)).items })
+  }, [meetingId])
+
+  return { state, connection, applySnapshot, reloadNotes, reloadTranscript }
 }

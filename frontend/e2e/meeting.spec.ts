@@ -79,5 +79,59 @@ test('record, pause, resume and stop a meeting; transcript survives a reload', a
   await expect(aiNotes.getByTestId('note').first()).toContainText('Demo ')
   await page.getByRole('tab', { name: 'My notes' }).click()
   await expect(page.getByLabel('My notes')).toHaveValue('Decide on the launch date')
+  await page.getByRole('tab', { name: 'Transcript' }).click()
   await expect(transcript.locator('li').first()).toBeVisible()
+})
+
+test('find a meeting in history, name its speakers, export and delete it', async ({ page }) => {
+  // Record a short meeting with one participant.
+  await page.goto('/meetings/new')
+  await page.getByLabel('Title').fill('E2E retro')
+  await page.getByLabel('Participants').fill('Dana')
+  await page.getByRole('button', { name: 'Start recording' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Before you record' })
+  await dialog.getByLabel(/participants know/i).check()
+  await dialog.getByRole('button', { name: 'Start recording' }).click()
+  const transcript = page.getByLabel('Transcript')
+  await expect(transcript.getByText('Me', { exact: true }).first()).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('button', { name: 'Stop' }).click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 })
+
+  // Find it in Meeting History by searching its title.
+  await page.getByRole('link', { name: 'Meeting History' }).click()
+  await page.getByRole('searchbox').fill('retro')
+  const row = page.getByRole('link', { name: 'E2E retro' })
+  await expect(row).toBeVisible()
+  await expect(page.getByRole('link', { name: 'E2E planning' })).toHaveCount(0)
+  await row.click()
+  await expect(page).toHaveURL(/\/meetings\/[\w-]+$/)
+
+  // Say a speaker is Dana: the transcript and exports use the name.
+  await page.getByRole('tab', { name: 'People' }).click()
+  await page
+    .getByLabel(/^Who is /)
+    .first()
+    .selectOption({ label: 'Dana' })
+  await page.getByRole('tab', { name: 'Transcript' }).click()
+  await expect(transcript.getByText('Dana', { exact: true }).first()).toBeVisible()
+
+  await page.getByRole('button', { name: /export/i }).click()
+  const downloading = page.waitForEvent('download')
+  await page.getByRole('menuitem', { name: 'JSON (.json)' }).click()
+  const exported = JSON.parse(await readFile((await (await downloading).path()) ?? '', 'utf8')) as {
+    meeting: { title: string }
+    transcript: { speaker: string }[]
+  }
+  expect(exported.meeting.title).toBe('E2E retro')
+  expect(exported.transcript.map((s) => s.speaker)).toContain('Dana')
+
+  // Delete it; it is gone from history.
+  await page.getByRole('button', { name: 'Delete meeting' }).click()
+  await page
+    .getByRole('dialog', { name: 'Delete this meeting?' })
+    .getByRole('button', { name: 'Delete' })
+    .click()
+  await expect(page).toHaveURL(/\/meetings$/)
+  await expect(page.getByRole('link', { name: 'E2E planning' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'E2E retro' })).toHaveCount(0)
 })

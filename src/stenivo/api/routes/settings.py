@@ -12,6 +12,8 @@ from stenivo.secrets import Provider
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
+RETENTION_FIELDS = frozenset({"audio_retention_days", "meeting_retention_days"})
+
 
 @router.get("")
 async def get_settings(services: ServicesDep) -> SettingsView:
@@ -24,9 +26,12 @@ async def update_settings(
 ) -> SettingsView:
     """Partial update. ``null`` resets a field to its default."""
     try:
-        return await services.settings.update(body)
+        view = await services.settings.update(body)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if RETENTION_FIELDS & body.keys():
+        services.retention.kick()  # apply the new retention now, not tomorrow
+    return view
 
 
 @router.get("/credentials")

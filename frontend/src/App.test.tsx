@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 
 import { App } from './App'
-import { APP_INFO, DEVICES, mockApi } from './test/api'
+import { APP_INFO, DEVICES, GENERAL, RETENTION, SETTINGS, mockApi } from './test/api'
 
 const ROUTES = {
   'GET /info': APP_INFO,
@@ -18,6 +18,11 @@ const ROUTES = {
     message: null,
   },
   'GET /session': { meeting_id: null },
+  'GET /settings/credentials': [{ provider: 'anthropic', configured: false, source: 'none' }],
+  'GET /settings': SETTINGS,
+  'GET /retention': RETENTION,
+  'GET /templates': [GENERAL],
+  'GET /meetings': { items: [], total: 0, limit: 25, offset: 0 },
 }
 
 function renderApp(path = '/') {
@@ -46,7 +51,11 @@ describe('App shell', () => {
     mockApi(ROUTES)
     renderApp()
     await userEvent.click(screen.getByRole('link', { name: 'Settings' }))
-    expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('link', { name: 'Meeting History' }))
+    expect(await screen.findByText(/No meetings yet/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('link', { name: 'Templates' }))
+    expect(await screen.findByRole('heading', { name: 'General meeting' })).toBeInTheDocument()
   })
 
   it('labels local and external processing', async () => {
@@ -63,7 +72,8 @@ describe('App shell', () => {
   it('shows a clear error when the backend is down', async () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
     renderApp('/settings')
-    expect(await screen.findByRole('alert')).toHaveTextContent('Cannot reach the Stenivo backend')
+    const alerts = await screen.findAllByRole('alert')
+    expect(alerts[0]).toHaveTextContent('Cannot reach the Stenivo backend')
   })
 
   it('shows a persistent recording indicator while a meeting records', async () => {

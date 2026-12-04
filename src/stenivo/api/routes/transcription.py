@@ -16,8 +16,14 @@ router = APIRouter(prefix="/api/transcription", tags=["transcription"])
 _tasks: set[asyncio.Task[None]] = set()
 
 
+async def _select_model(services: ServicesDep) -> None:
+    """Follow the model size chosen in Settings."""
+    services.whisper.use((await services.settings.get()).values.whisper_model)
+
+
 @router.get("")
 async def model_status(services: ServicesDep) -> ModelStatus:
+    await _select_model(services)
     return await asyncio.to_thread(services.whisper.status)
 
 
@@ -32,6 +38,7 @@ async def prepare_model(services: ServicesDep) -> ModelStatus:
         with contextlib.suppress(ModelNotReadyError):  # state and message are kept
             await asyncio.to_thread(services.whisper.prepare)
 
+    await _select_model(services)
     current = await asyncio.to_thread(services.whisper.status)
     if current.state not in ("ready", "downloading", "loading"):
         task = asyncio.create_task(run())

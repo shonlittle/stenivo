@@ -4,13 +4,17 @@ import type {
   ExportFormat,
   MeetingCreate,
   MeetingDetail,
+  MeetingList,
+  MeetingQuery,
   ModelStatus,
   NoteItem,
   NotePatch,
   NotesStatus,
   NotesView,
+  ParticipantEdit,
   SessionAction,
   SessionSnapshot,
+  Speaker,
   StartRequest,
   TranscriptPage,
 } from './types'
@@ -24,6 +28,35 @@ export const getMeeting = (id: string) => apiFetch<MeetingDetail>(`/meetings/${i
 
 export const renameMeeting = (id: string, title: string) =>
   apiFetch<MeetingDetail>(`/meetings/${id}`, { method: 'PATCH', body: JSON.stringify({ title }) })
+
+/** Meeting history: search, filter, sort and page. Empty values are left out. */
+export function listMeetings(query: MeetingQuery) {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== '') params.set(key, String(value))
+  }
+  return apiFetch<MeetingList>(`/meetings?${params.toString()}`)
+}
+
+export const deleteMeeting = (id: string) =>
+  apiFetch<undefined>(`/meetings/${id}`, { method: 'DELETE' })
+
+export const updateParticipants = (id: string, participants: ParticipantEdit[]) =>
+  apiFetch<MeetingDetail>(`/meetings/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ participants }),
+  })
+
+export const getSpeakers = (id: string) => apiFetch<Speaker[]>(`/meetings/${id}/speakers`)
+
+export const setSpeaker = (
+  id: string,
+  speaker: Pick<Speaker, 'source' | 'speaker_label' | 'participant_id'>,
+) =>
+  apiFetch<Speaker[]>(`/meetings/${id}/speakers`, {
+    method: 'PUT',
+    body: JSON.stringify({ assignments: [speaker] }),
+  })
 
 export const saveManualNotes = (id: string, body_md: string) =>
   apiFetch<{ updated_at: string }>(`/meetings/${id}/manual-notes`, {

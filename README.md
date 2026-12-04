@@ -74,8 +74,9 @@ served by the backend on <http://127.0.0.1:8765>):
 ./scripts/start.sh
 ```
 
-API keys will be entered under **Settings ▸ AI ▸ Credentials** (milestone M7);
-until then, set `ANTHROPIC_API_KEY` in a local `.env` (see `.env.example`).
+Enter your Anthropic API key under **Settings ▸ AI notes**. It is stored in
+the macOS Keychain and never shown again. `ANTHROPIC_API_KEY` in a local
+`.env` (see `.env.example`) also works and takes precedence.
 
 ### System audio setup (BlackHole)
 
@@ -104,7 +105,8 @@ detected speech for each source. Nothing is transcribed or sent anywhere; add
 
 Transcription runs on your Mac with Whisper. The model (about 140 MB for
 `base`) is downloaded once, only when you ask: from **Settings ▸
-Transcription** (once the UI lands) or with
+Transcription** (where you can also pick a smaller or more accurate size) or
+with
 
 ```bash
 uv run stenivo-transcribe-check --prepare --mode virtual --seconds 30
@@ -141,8 +143,12 @@ development are documented in [.env.example](.env.example).
 | Transcription | Local Whisper (`base`) |
 | AI notes model | `claude-opus-5-5` (configurable) |
 | Notes refresh | every 90 s with ≥ 150 new words |
-| Raw audio retention | off |
+| Raw audio | not kept (when kept: deleted after 7 days) |
 | Meeting retention | keep forever |
+
+Past meetings are under **Meeting History**: search them, open one to read the
+summary, transcript and notes, match speaker labels to participants, export
+or delete it.
 
 ## Development
 

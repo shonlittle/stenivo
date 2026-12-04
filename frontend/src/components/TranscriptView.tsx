@@ -72,8 +72,11 @@ export function TranscriptView({ segments, interims, emptyHint, highlight = null
                 <p className="italic text-muted">{s.text}</p>
               ) : (
                 <p>
-                  <span className={`mr-1.5 font-medium ${SPEAKER_STYLE[s.speaker_label] ?? ''}`}>
-                    {s.speaker_label}
+                  <span
+                    className={`mr-1.5 font-medium ${SPEAKER_STYLE[s.speaker_label] ?? ''}`}
+                    title={s.speaker_name ? s.speaker_label : undefined}
+                  >
+                    {s.speaker_name ?? s.speaker_label}
                   </span>
                   {s.text}
                 </p>

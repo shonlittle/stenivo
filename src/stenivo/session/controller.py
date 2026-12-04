@@ -492,6 +492,7 @@ class SessionController:
             return FakeTranscriber()
         if user.stt_provider == "cloud":
             raise SessionError("Cloud transcription is not available yet")
+        self._whisper.use(user.whisper_model)
         if not await asyncio.to_thread(self._whisper.load_if_downloaded):
             raise SessionError(
                 "The speech model is not downloaded yet. Download it before recording."

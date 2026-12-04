@@ -54,17 +54,31 @@ class WhisperModelManager:
 
     def status(self) -> ModelStatus:
         with self._lock:
-            state, message = self._state, self._message
-        if state == "missing" and self._is_downloaded():
+            size, state, message = self.model_size, self._state, self._message
+        if state == "missing" and self._is_downloaded(size):
             state = "downloaded"  # on disk; loads when a meeting starts
-        return ModelStatus(model=self.model_size, state=state, message=message)
+        return ModelStatus(model=size, state=state, message=message)
 
-    def _is_downloaded(self) -> bool:
+    def use(self, model_size: str) -> None:
+        """Switch to another model size (from Settings); it loads on next use.
+
+        A meeting already recording keeps the model its transcriber was given.
+        """
+        with self._lock:
+            if model_size == self.model_size:
+                return
+            self.model_size = model_size
+            self._model = None
+            self._state = "missing"
+            self._message = None
+        logger.info("Whisper model selected", extra={"model": model_size})
+
+    def _is_downloaded(self, size: str) -> bool:
         # Heavy import, deferred until the model is needed.
         from faster_whisper.utils import download_model  # pyright: ignore[reportMissingTypeStubs]
 
         try:
-            download_model(self.model_size, cache_dir=str(self.models_dir), local_files_only=True)
+            download_model(size, cache_dir=str(self.models_dir), local_files_only=True)
         except Exception:
             return False
         return True
@@ -74,40 +88,47 @@ class WhisperModelManager:
         with self._lock:
             if self._model is not None:
                 return
-            self._state = "loading" if self._is_downloaded() else "downloading"
-            self._message = None
+            size = self.model_size
+        downloaded = self._is_downloaded(size)
+        with self._lock:
+            if size == self.model_size:
+                self._state = "loading" if downloaded else "downloading"
+                self._message = None
         try:
             from faster_whisper import WhisperModel  # pyright: ignore[reportMissingTypeStubs]
 
             self.models_dir.mkdir(parents=True, exist_ok=True)
             os.chmod(self.models_dir, 0o700)
-            logger.info("Loading Whisper model", extra={"model": self.model_size})
+            logger.info("Loading Whisper model", extra={"model": size})
             model = WhisperModel(
-                self.model_size,
+                size,
                 device="cpu",
                 compute_type="int8",
                 download_root=str(self.models_dir),
             )
         except Exception as exc:
             with self._lock:
-                self._state = "error"
-                self._message = f"Could not load the {self.model_size} model: {exc}"
+                if size == self.model_size:
+                    self._state = "error"
+                    self._message = f"Could not load the {size} model: {exc}"
             logger.exception("Whisper model failed to load")
             raise ModelNotReadyError(str(exc)) from exc
         with self._lock:
+            if size != self.model_size:
+                return  # another size was chosen meanwhile; this one stays on disk
             self._model = model
             self._state = "ready"
             self._message = None
-        logger.info("Whisper model ready", extra={"model": self.model_size})
+        logger.info("Whisper model ready", extra={"model": size})
 
     def load_if_downloaded(self) -> bool:
         """Load without any network access. True when the model is ready."""
         if self._model is not None:
             return True
-        if not self._is_downloaded():
+        if not self._is_downloaded(self.model_size):
             return False
         self.prepare()
-        return True
+        return self._model is not None
 
     @property
     def model(self) -> Any:
@@ -124,13 +145,15 @@ class WhisperTranscriber:
     is_local = True
 
     def __init__(self, manager: WhisperModelManager, *, beam_size: int = 1) -> None:
-        self._manager = manager
+        # Hold the model itself: switching sizes in Settings mid-meeting must
+        # not pull it out from under a recording.
+        self._model = manager.model
         self._beam_size = beam_size
 
     def transcribe(
         self, samples: Samples, *, language: str, prompt: str | None = None
     ) -> TranscriptionResult:
-        model = self._manager.model
+        model = self._model
         try:
             segments, info = model.transcribe(
                 samples,

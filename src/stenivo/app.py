@@ -21,6 +21,7 @@ from stenivo.api.routes import (
     export,
     meetings,
     notes,
+    retention,
     session,
     system,
     templates,
@@ -112,6 +113,7 @@ def create_app(
         session.router,
         notes.router,
         export.router,
+        retention.router,
     ):
         app.include_router(router)
     _install_error_handlers(app)

@@ -16,6 +16,8 @@ from stenivo.domain.meeting import (
     MeetingPage,
     MeetingQuery,
     MeetingUpdate,
+    Speaker,
+    SpeakersUpdate,
     TranscriptPage,
 )
 
@@ -74,3 +76,15 @@ async def get_transcript(
     limit: Annotated[int, Query(ge=1, le=1000)] = 500,
 ) -> TranscriptPage:
     return await services.meetings.transcript(meeting_id, after_id=after_id, limit=limit)
+
+
+@router.get("/{meeting_id}/speakers")
+async def get_speakers(services: ServicesDep, meeting_id: str) -> list[Speaker]:
+    return await services.meetings.speakers(meeting_id)
+
+
+@router.put("/{meeting_id}/speakers")
+async def set_speakers(
+    services: ServicesDep, meeting_id: str, body: SpeakersUpdate
+) -> list[Speaker]:
+    return await services.meetings.set_speakers(meeting_id, body.assignments)
