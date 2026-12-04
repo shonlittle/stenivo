@@ -37,7 +37,7 @@ class ScriptedLLMProvider:
 
     def __init__(self, steps: Sequence[Step] = (), *, latency_s: float = 0.0) -> None:
         self._steps = list(steps)
-        self._latency = latency_s
+        self.latency_s = latency_s  # tests may change it mid-test
         self.requests: list[Request] = []
 
     def push(self, *steps: Step) -> None:
@@ -53,8 +53,8 @@ class ScriptedLLMProvider:
         max_tokens: int,
     ) -> LLMResult[T]:
         self.requests.append(Request(model, system, user, max_tokens))
-        if self._latency:
-            await asyncio.sleep(self._latency)
+        if self.latency_s:
+            await asyncio.sleep(self.latency_s)
         if not self._steps:
             raise AssertionError("ScriptedLLMProvider ran out of scripted outputs")
         step = self._steps.pop(0)
@@ -65,7 +65,7 @@ class ScriptedLLMProvider:
             output=output_type.model_validate(output.model_dump()),
             model=model,
             usage=Usage(input_tokens=len(user) // 4, output_tokens=200, cache_read_tokens=900),
-            latency_ms=round(self._latency * 1000),
+            latency_ms=round(self.latency_s * 1000),
         )
 
 
