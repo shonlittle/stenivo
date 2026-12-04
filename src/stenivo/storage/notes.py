@@ -13,9 +13,15 @@ from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from stenivo.domain.enums import ActionStatus, NoteKind, NoteOrigin, SummaryKind
-from stenivo.domain.notes import NoteCreate, NoteItemView, NotePatch, NotesUsage
+from stenivo.domain.notes import (
+    FinalSummaryView,
+    NoteCreate,
+    NoteItemView,
+    NotePatch,
+    NotesUsage,
+)
 from stenivo.llm.base import Usage
-from stenivo.notes.merge import MergePlan
+from stenivo.notes.merge import Consolidation, MergePlan, find_duplicates
 from stenivo.notes.validate import SegmentRef
 from stenivo.storage import models as m
 from stenivo.storage.db import Database
@@ -24,6 +30,22 @@ from stenivo.storage.meetings import reindex_meeting
 from stenivo.storage.transcripts import GAP_PROVIDER
 
 MAX_REVISIONS_KEPT = 200
+PREVIEW_CHARS = 280
+
+
+def preview(text: str, limit: int = PREVIEW_CHARS) -> str:
+    """First ``limit`` characters of ``text`` on one line, cut at a word."""
+    flat = " ".join(text.split())
+    if len(flat) <= limit:
+        return flat
+    cut = flat[:limit].rsplit(" ", 1)[0]
+    return cut.rstrip(",;:") + "…"
+
+
+@dataclass(frozen=True)
+class FinalResult:
+    revision: int
+    folded: int  # duplicates folded into another item
 
 
 @dataclass(frozen=True)
@@ -149,6 +171,42 @@ class NotesRepository:
             )
             return {sid: SegmentRef(sid, speaker, text) for sid, speaker, text in rows}
 
+    async def transcript(self, meeting_id: str) -> list[tuple[SegmentRef, int]]:
+        """Every spoken segment of the meeting, in order (gaps left out)."""
+        async with self._db.session() as session:
+            rows = await session.execute(
+                select(
+                    m.TranscriptSegment.id,
+                    m.TranscriptSegment.speaker_label,
+                    func.coalesce(m.TranscriptSegment.edited_text, m.TranscriptSegment.text),
+                    m.TranscriptSegment.start_ms,
+                )
+                .where(
+                    m.TranscriptSegment.meeting_id == meeting_id,
+                    m.TranscriptSegment.provider != GAP_PROVIDER,
+                )
+                .order_by(m.TranscriptSegment.id)
+            )
+            return [
+                (SegmentRef(sid, speaker, text), start)
+                for sid, speaker, text, start in rows
+                if text.strip()
+            ]
+
+    async def manual_notes(self, meeting_id: str) -> str:
+        async with self._db.session() as session:
+            body = await session.scalar(
+                select(m.ManualNotes.body_md).where(m.ManualNotes.meeting_id == meeting_id)
+            )
+            return body or ""
+
+    async def final_summary(self, meeting_id: str) -> FinalSummaryView | None:
+        async with self._db.session() as session:
+            row = await _final(session, meeting_id)
+            if row is None:
+                return None
+            return FinalSummaryView(text=row.body_md, created_at=row.created_at, model=row.model)
+
     # ---------------------------------------------------------------- writes
 
     async def apply(
@@ -163,47 +221,7 @@ class NotesRepository:
     ) -> int:
         """Write one AI pass atomically and return the new notes revision."""
         async with self._db.session() as session, session.begin():
-            locked_ids = set(
-                await session.scalars(
-                    select(m.NoteItem.id).where(
-                        m.NoteItem.meeting_id == meeting_id,
-                        (m.NoteItem.locked.is_(True)) | (m.NoteItem.deleted.is_(True)),
-                    )
-                )
-            )
-            for change in plan.changes:
-                if change.id in locked_ids:  # the user edited it while the call ran
-                    continue
-                values: dict[str, object] = {
-                    k: v
-                    for k, v in (
-                        ("text", change.text),
-                        ("owner", change.owner),
-                        ("due_text", change.due_text),
-                        ("status", change.status.value if change.status else None),
-                        ("resolution", change.resolution),
-                    )
-                    if v is not None
-                }
-                await session.execute(
-                    update(m.NoteItem)
-                    .where(m.NoteItem.id == change.id, m.NoteItem.meeting_id == meeting_id)
-                    .values(**values, revision=m.NoteItem.revision + 1)
-                )
-                await _add_evidence(session, change.id, change.add_evidence)
-            for new in plan.creates:
-                row = m.NoteItem(
-                    meeting_id=meeting_id,
-                    kind=new.kind.value,
-                    text=new.text,
-                    origin=NoteOrigin.AI.value,
-                    status=ActionStatus.OPEN.value if new.kind is NoteKind.ACTION_ITEM else None,
-                    owner=new.owner,
-                    due_text=new.due_text,
-                )
-                session.add(row)
-                await session.flush()
-                await _add_evidence(session, row.id, new.evidence)
+            await _write_plan(session, meeting_id, plan)
 
             rolling = await _rolling(session, meeting_id)
             structured = {"last_segment_id": last_segment_id}
@@ -224,25 +242,10 @@ class NotesRepository:
                 rolling.model = model
                 rolling.prompt_version = prompt_version
 
-            revision = await _revision(session, meeting_id) + 1
-            await session.flush()
-            items = await _items(session, meeting_id)
-            session.add(
-                m.NotesRevision(
-                    meeting_id=meeting_id,
-                    revision=revision,
-                    snapshot_json={
-                        "items": [i.model_dump(mode="json") for i in items],
-                        "rolling_summary": rolling_summary,
-                        "last_segment_id": last_segment_id,
-                    },
-                )
-            )
-            await session.execute(
-                delete(m.NotesRevision).where(
-                    m.NotesRevision.meeting_id == meeting_id,
-                    m.NotesRevision.revision <= revision - MAX_REVISIONS_KEPT,
-                )
+            revision = await _snapshot(
+                session,
+                meeting_id,
+                {"rolling_summary": rolling_summary, "last_segment_id": last_segment_id},
             )
         if plan.creates or plan.changes:
             await reindex_meeting(self._db, meeting_id)
@@ -264,6 +267,56 @@ class NotesRepository:
             else:
                 rolling.body_md = rolling_summary or rolling.body_md
                 rolling.structured_json = {"last_segment_id": last_segment_id}
+
+    async def apply_final(
+        self,
+        meeting_id: str,
+        plan: MergePlan,
+        merges: Sequence[Consolidation],
+        *,
+        summary: str,
+        model: str | None,
+        prompt_version: str,
+        parts: int,
+    ) -> FinalResult:
+        """Write the post-meeting pass atomically.
+
+        Applies the validated plan and the model's merges, then the same
+        deterministic dedupe the live passes use, and replaces any earlier
+        final summary (a retry). The pre-final notes stay in ``notes_revisions``.
+        """
+        async with self._db.session() as session, session.begin():
+            await _write_plan(session, meeting_id, plan)
+            await session.flush()
+            folded = await _consolidate(session, meeting_id, merges)
+            await session.flush()
+            folded += await _consolidate(
+                session, meeting_id, find_duplicates(await _items(session, meeting_id))
+            )
+            await session.execute(
+                delete(m.MeetingSummary).where(
+                    m.MeetingSummary.meeting_id == meeting_id,
+                    m.MeetingSummary.kind == SummaryKind.FINAL.value,
+                )
+            )
+            session.add(
+                m.MeetingSummary(
+                    meeting_id=meeting_id,
+                    kind=SummaryKind.FINAL.value,
+                    body_md=summary,
+                    structured_json={"parts": parts},
+                    model=model,
+                    prompt_version=prompt_version,
+                )
+            )
+            await session.execute(
+                update(m.Meeting)
+                .where(m.Meeting.id == meeting_id)
+                .values(summary_preview=preview(summary) or None)
+            )
+            revision = await _snapshot(session, meeting_id, {"final": True})
+        await reindex_meeting(self._db, meeting_id)
+        return FinalResult(revision=revision, folded=folded)
 
     # ------------------------------------------------------------ user edits
 
@@ -412,6 +465,120 @@ async def _rolling(session: AsyncSession, meeting_id: str) -> m.MeetingSummary |
         .order_by(m.MeetingSummary.id.desc())
         .limit(1)
     )
+
+
+async def _final(session: AsyncSession, meeting_id: str) -> m.MeetingSummary | None:
+    return await session.scalar(
+        select(m.MeetingSummary)
+        .where(
+            m.MeetingSummary.meeting_id == meeting_id,
+            m.MeetingSummary.kind == SummaryKind.FINAL.value,
+        )
+        .order_by(m.MeetingSummary.id.desc())
+        .limit(1)
+    )
+
+
+async def _consolidate(
+    session: AsyncSession, meeting_id: str, merges: Sequence[Consolidation]
+) -> int:
+    """Fold duplicates into the kept item. Re-checks each row: the user may have
+    edited one while the model was answering."""
+    folded = 0
+    for merge in merges:
+        keep = await session.get(m.NoteItem, merge.keep)
+        if keep is None or keep.meeting_id != meeting_id or keep.deleted:
+            continue
+        for dup_id in merge.duplicates:
+            dup = await session.get(m.NoteItem, dup_id)
+            if (
+                dup is None
+                or dup.meeting_id != meeting_id
+                or dup.kind != keep.kind
+                or dup.origin != NoteOrigin.AI.value
+                or dup.locked
+                or dup.deleted
+            ):
+                continue
+            evidence = await session.scalars(
+                select(m.NoteEvidence.segment_id).where(m.NoteEvidence.note_id == dup.id)
+            )
+            await _add_evidence(session, keep.id, list(evidence))
+            if not keep.locked:  # fill, never overwrite
+                keep.owner = keep.owner or dup.owner
+                keep.due_text = keep.due_text or dup.due_text
+                keep.resolution = keep.resolution or dup.resolution
+            keep.revision += 1
+            dup.deleted = True
+            dup.revision += 1
+            folded += 1
+    return folded
+
+
+async def _write_plan(session: AsyncSession, meeting_id: str, plan: MergePlan) -> None:
+    """Apply a merge plan's changes and new items (inside the caller's transaction)."""
+    locked_ids = set(
+        await session.scalars(
+            select(m.NoteItem.id).where(
+                m.NoteItem.meeting_id == meeting_id,
+                (m.NoteItem.locked.is_(True)) | (m.NoteItem.deleted.is_(True)),
+            )
+        )
+    )
+    for change in plan.changes:
+        if change.id in locked_ids:  # the user edited it while the call ran
+            continue
+        values: dict[str, object] = {
+            k: v
+            for k, v in (
+                ("text", change.text),
+                ("owner", change.owner),
+                ("due_text", change.due_text),
+                ("status", change.status.value if change.status else None),
+                ("resolution", change.resolution),
+            )
+            if v is not None
+        }
+        await session.execute(
+            update(m.NoteItem)
+            .where(m.NoteItem.id == change.id, m.NoteItem.meeting_id == meeting_id)
+            .values(**values, revision=m.NoteItem.revision + 1)
+        )
+        await _add_evidence(session, change.id, change.add_evidence)
+    for new in plan.creates:
+        row = m.NoteItem(
+            meeting_id=meeting_id,
+            kind=new.kind.value,
+            text=new.text,
+            origin=NoteOrigin.AI.value,
+            status=ActionStatus.OPEN.value if new.kind is NoteKind.ACTION_ITEM else None,
+            owner=new.owner,
+            due_text=new.due_text,
+        )
+        session.add(row)
+        await session.flush()
+        await _add_evidence(session, row.id, new.evidence)
+
+
+async def _snapshot(session: AsyncSession, meeting_id: str, extra: dict[str, object]) -> int:
+    """Write a ``notes_revisions`` snapshot of the current items; returns its number."""
+    revision = await _revision(session, meeting_id) + 1
+    await session.flush()
+    items = await _items(session, meeting_id)
+    session.add(
+        m.NotesRevision(
+            meeting_id=meeting_id,
+            revision=revision,
+            snapshot_json={"items": [i.model_dump(mode="json") for i in items], **extra},
+        )
+    )
+    await session.execute(
+        delete(m.NotesRevision).where(
+            m.NotesRevision.meeting_id == meeting_id,
+            m.NotesRevision.revision <= revision - MAX_REVISIONS_KEPT,
+        )
+    )
+    return revision
 
 
 async def _revision(session: AsyncSession, meeting_id: str) -> int:

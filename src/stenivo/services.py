@@ -11,6 +11,7 @@ from stenivo.domain.user_settings import UserSettings
 from stenivo.llm.anthropic_provider import AnthropicProvider
 from stenivo.llm.base import LLMProvider
 from stenivo.llm.fake import DemoLLMProvider
+from stenivo.notes.finalize import Finalizer
 from stenivo.notes.service import NotesService
 from stenivo.secrets import Credentials, KeychainSecretStore, MemorySecretStore, SecretStore
 from stenivo.session.controller import SessionController, SourceFactory
@@ -56,6 +57,7 @@ class Services:
     session_store: SessionStore
     notes_repo: NotesRepository
     notes: NotesService
+    finalizer: Finalizer
     sessions: SessionController
     recovered: tuple[str, ...]  # meetings found interrupted at startup
 
@@ -92,14 +94,23 @@ class Services:
             return demo if user.llm_provider == "fake" else anthropic
 
         notes_repo = NotesRepository(db)
+        ledger = LlmCallRepository(db)
+        provider_factory = o.llm_factory or llm_for
         notes = NotesService(
             repo=notes_repo,
-            ledger=LlmCallRepository(db),
+            ledger=ledger,
             settings=settings,
             templates=templates,
             hub=hub,
-            provider_factory=o.llm_factory or llm_for,
+            provider_factory=provider_factory,
             poll_seconds=o.notes_poll_seconds or 1.0,
+        )
+        finalizer = Finalizer(
+            repo=notes_repo,
+            ledger=ledger,
+            settings=settings,
+            templates=templates,
+            provider_factory=provider_factory,
         )
         sessions = SessionController(
             env=env,
@@ -114,6 +125,7 @@ class Services:
             transcriber_factory=o.transcriber_factory,
             transcription_config=o.transcription_config,
             notes=notes,
+            finalizer=finalizer,
         )
         return cls(
             db=db,
@@ -129,6 +141,7 @@ class Services:
             session_store=session_store,
             notes_repo=notes_repo,
             notes=notes,
+            finalizer=finalizer,
             sessions=sessions,
             recovered=tuple(recovered),
         )

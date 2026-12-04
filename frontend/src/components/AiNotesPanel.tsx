@@ -41,25 +41,28 @@ export function AiNotesPanel({
   const state = status?.state ?? 'idle'
   const items = notes?.items ?? []
   const running = state === 'running'
+  const final = notes?.final_summary ?? null
 
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-2 px-4 pt-3 pb-2 text-xs text-muted">
         <Sparkles aria-hidden className="size-3.5" />
-        <span aria-live="polite">{statusLine(status)}</span>
-        <button
-          type="button"
-          onClick={onRefresh}
-          disabled={running}
-          className="ml-auto inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-text disabled:opacity-50"
-        >
-          {running ? (
-            <Loader2 aria-hidden className="size-3.5 animate-spin" />
-          ) : (
-            <RefreshCw aria-hidden className="size-3.5" />
-          )}
-          Refresh notes
-        </button>
+        <span aria-live="polite">{final ? 'Final notes' : statusLine(status)}</span>
+        {!final && (
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={running}
+            className="ml-auto inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-text disabled:opacity-50"
+          >
+            {running ? (
+              <Loader2 aria-hidden className="size-3.5 animate-spin" />
+            ) : (
+              <RefreshCw aria-hidden className="size-3.5" />
+            )}
+            Refresh notes
+          </button>
+        )}
       </div>
 
       {(state === 'error' || state === 'disabled') && status?.message && (
@@ -76,13 +79,27 @@ export function AiNotesPanel({
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4" aria-label="AI notes">
-        {notes?.rolling_summary && (
-          <section className="mb-4">
+        {final ? (
+          <section className="mb-4" aria-label="Summary">
             <h3 className="mb-1 text-xs font-semibold tracking-wide text-muted uppercase">
-              Summary so far
+              Summary
             </h3>
-            <p className="text-sm leading-relaxed">{notes.rolling_summary}</p>
+            {final.text.split(/\n{2,}/).map((paragraph, index) => (
+              // oxlint-disable-next-line react/no-array-index-key -- static paragraphs
+              <p key={index} className="mb-2 text-sm leading-relaxed">
+                {paragraph}
+              </p>
+            ))}
           </section>
+        ) : (
+          notes?.rolling_summary && (
+            <section className="mb-4">
+              <h3 className="mb-1 text-xs font-semibold tracking-wide text-muted uppercase">
+                Summary so far
+              </h3>
+              <p className="text-sm leading-relaxed">{notes.rolling_summary}</p>
+            </section>
+          )
         )}
         {items.length === 0 && (
           <p className="mt-8 text-center text-sm text-muted">
@@ -94,10 +111,18 @@ export function AiNotesPanel({
         {SECTIONS.map(([kind, title]) => {
           const inSection = items.filter((i) => i.kind === kind)
           if (inSection.length === 0) return null
+          if (kind === 'open_question') {
+            // Unresolved questions first: they are what the meeting left open.
+            inSection.sort((a, b) => Number(a.resolution !== null) - Number(b.resolution !== null))
+          }
+          const unresolved = inSection.filter((i) => i.resolution === null).length
           return (
             <section key={kind} className="mb-4">
               <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">
                 {title}
+                {kind === 'open_question' && unresolved > 0 && (
+                  <span className="ml-1.5 font-normal normal-case">· {unresolved} unresolved</span>
+                )}
               </h3>
               <ul className="space-y-1.5">
                 {inSection.map((item) => (

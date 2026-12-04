@@ -4,6 +4,13 @@ It owns at most one live session. Every status change is written to the
 database *before* the side effect (opening devices, stopping capture), so a
 crash at any point leaves the meeting in a state startup recovery can fix.
 Audio events arrive on capture threads and are bridged onto the event loop.
+
+Stopping returns as soon as capture has stopped and the last audio is
+transcribed. Post-meeting processing (the last notes pass, consolidation and
+the summary) then runs in the background while the meeting is
+``finalizing``; it ends in ``completed``, or in ``needs_attention`` with all
+data kept and a retry (``finish``) offered. Another meeting can be recorded
+meanwhile.
 """
 
 from __future__ import annotations
@@ -49,6 +56,8 @@ from stenivo.domain.session import (
     allowed_actions,
 )
 from stenivo.domain.user_settings import UserSettings
+from stenivo.llm.base import ProviderError
+from stenivo.notes.finalize import Finalizer
 from stenivo.notes.service import NotesService
 from stenivo.session.hub import EventHub
 from stenivo.storage.errors import ConflictError
@@ -68,6 +77,7 @@ from stenivo.transcription.whisper import WhisperModelManager, WhisperTranscribe
 logger = logging.getLogger(__name__)
 
 HEARTBEAT_SECONDS = 5.0
+FINALIZE_FAILED = "The summary couldn't be written. Your transcript and notes are saved."
 
 
 class SessionError(ConflictError):
@@ -118,6 +128,7 @@ class SessionController:
         transcriber_factory: Callable[[UserSettings], Transcriber] | None = None,
         transcription_config: TranscriptionConfig | None = None,
         notes: NotesService | None = None,
+        finalizer: Finalizer | None = None,
     ) -> None:
         self._env = env
         self._store = store
@@ -131,8 +142,11 @@ class SessionController:
         self._transcriber_factory = transcriber_factory
         self._transcription_config = transcription_config
         self._notes = notes
+        self._finalizer = finalizer
         self._active: _Active | None = None
         self._lock = asyncio.Lock()
+        self._finalizing: dict[str, asyncio.Task[None]] = {}
+        self._attention: dict[str, str] = {}  # why a meeting needs attention (this run)
 
     # ------------------------------------------------------------- queries
 
@@ -151,6 +165,7 @@ class SessionController:
                 live=False,
                 elapsed_ms=duration_ms,
                 allowed_actions=allowed_actions(status),
+                attention=self._attention_for(meeting_id, status),
                 seq=self._hub.seq,
             )
         return SessionSnapshot(
@@ -298,29 +313,42 @@ class SessionController:
             try:
                 await self._wind_down(active)
             except Exception:
-                logger.exception("Finalizing failed", extra={"meeting_id": meeting_id})
+                logger.exception("Stopping capture failed", extra={"meeting_id": meeting_id})
+                self._attention[meeting_id] = (
+                    "Saving the end of the recording failed. What was captured is saved."
+                )
                 await self._store.transition(meeting_id, "fail")
                 return await self._publish_state(meeting_id)
-            await self._stop_notes(meeting_id, flush=True)
-            await self._store.transition(meeting_id, "complete", ended_at=datetime.now(UTC))
             logger.info("Recording stopped", extra={"meeting_id": meeting_id})
-            return await self._publish_state(meeting_id)
+            self._launch_finalize(meeting_id)
+            return await self.snapshot(meeting_id)
 
     async def finish(self, meeting_id: str) -> SessionSnapshot:
-        """Finish an interrupted (or failed) meeting without recording more."""
+        """Finish an interrupted meeting, or retry one that needs attention."""
         async with self._lock:
             if self._active is not None and self._active.meeting_id == meeting_id:
                 raise SessionError("Stop the recording first")
             await self._store.transition(meeting_id, "finish")
-            await self._publish_state(meeting_id)
-            await self._stop_notes(meeting_id, flush=True)
-            # Post-meeting processing (summary, consolidation) arrives in M6.
-            await self._store.transition(meeting_id, "complete", ended_at=datetime.now(UTC))
+            self._attention.pop(meeting_id, None)
+            self._launch_finalize(meeting_id)
             return await self._publish_state(meeting_id)
 
+    async def wait_finalized(self, meeting_id: str) -> SessionSnapshot:
+        """Wait for background post-meeting processing (tests, tools)."""
+        task = self._finalizing.get(meeting_id)
+        if task is not None:
+            await asyncio.shield(task)
+        return await self.snapshot(meeting_id)
+
     async def shutdown(self) -> None:
-        """App exit: keep everything captured, leave the meeting resumable."""
+        """App exit: keep everything captured, leave meetings resumable or finishable."""
         async with self._lock:
+            pending = list(self._finalizing.items())
+            for _, task in pending:
+                task.cancel()
+            await asyncio.gather(*(task for _, task in pending), return_exceptions=True)
+            for meeting_id, _ in pending:
+                await self._store.mark_interrupted(meeting_id)
             active = self._active
             if active is None:
                 return
@@ -329,6 +357,67 @@ class SessionController:
             await self._wind_down(active)
             await self._store.mark_interrupted(meeting_id)
             logger.info("Recording interrupted by shutdown", extra={"meeting_id": meeting_id})
+
+    # ------------------------------------------------- post-meeting processing
+
+    def _launch_finalize(self, meeting_id: str) -> None:
+        task = asyncio.create_task(self._finalize(meeting_id))
+        self._finalizing[meeting_id] = task
+
+        def forget(done: asyncio.Task[None]) -> None:
+            if self._finalizing.get(meeting_id) is done:
+                del self._finalizing[meeting_id]
+
+        task.add_done_callback(forget)
+
+    async def _finalize(self, meeting_id: str) -> None:
+        """Last notes pass, then consolidation and the summary. Never raises."""
+        started = time.monotonic()
+        try:
+            await self._stop_notes(meeting_id, flush=True)
+            if self._finalizer is not None:
+                await self._finalizer.run(meeting_id)
+        except asyncio.CancelledError:
+            raise  # shutdown: the meeting is marked interrupted
+        except ProviderError as exc:
+            logger.warning(
+                "Post-meeting processing failed",
+                extra={"meeting_id": meeting_id, "code": exc.code},
+            )
+            await self._end_finalize(meeting_id, failed=f"{FINALIZE_FAILED} {exc}")
+            return
+        except Exception:
+            logger.exception("Post-meeting processing crashed", extra={"meeting_id": meeting_id})
+            await self._end_finalize(meeting_id, failed=FINALIZE_FAILED)
+            return
+        await self._end_finalize(meeting_id, failed=None)
+        logger.info(
+            "Meeting completed",
+            extra={
+                "meeting_id": meeting_id,
+                "finalize_ms": round((time.monotonic() - started) * 1000),
+            },
+        )
+
+    async def _end_finalize(self, meeting_id: str, *, failed: str | None) -> None:
+        try:
+            if failed is None:
+                await self._store.transition(meeting_id, "complete", ended_at=datetime.now(UTC))
+            else:
+                self._attention[meeting_id] = failed
+                await self._store.transition(meeting_id, "fail")
+            if self._notes is not None:
+                await self._notes.publish_view(meeting_id)
+            await self._publish_state(meeting_id)
+        except Exception:  # e.g. the meeting was deleted meanwhile
+            logger.exception(
+                "Ending post-meeting processing failed", extra={"meeting_id": meeting_id}
+            )
+
+    def _attention_for(self, meeting_id: str, status: MeetingStatus) -> str | None:
+        if status is not MeetingStatus.NEEDS_ATTENTION:
+            return None
+        return self._attention.get(meeting_id, FINALIZE_FAILED)
 
     # ------------------------------------------------------------- helpers
 

@@ -218,6 +218,8 @@ class MeetingRepository:
             meeting = await _load(session, meeting_id)
             if meeting.status in (MeetingStatus.RECORDING, MeetingStatus.PAUSED):
                 raise ConflictError("Stop recording before deleting this meeting")
+            if meeting.status == MeetingStatus.FINALIZING:
+                raise ConflictError("Wait until the summary is written, then delete")
             audio_paths = list(
                 await session.scalars(
                     select(m.AudioFile.path).where(m.AudioFile.meeting_id == meeting_id)

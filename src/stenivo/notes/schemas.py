@@ -1,4 +1,4 @@
-"""The structured output the model returns for one incremental pass.
+"""The structured output the model returns for notes passes.
 
 Kept deliberately simple (strings, ints, enums, optionals) so it maps cleanly
 onto structured-output JSON schema. Everything here is *untrusted* until
@@ -50,3 +50,33 @@ class NotesDelta(BaseModel):
     add: list[NewItem] = Field(default_factory=list[NewItem])
     update: list[ItemUpdate] = Field(default_factory=list[ItemUpdate])
     resolve: list[ItemResolution] = Field(default_factory=list[ItemResolution])
+
+
+# ------------------------------------------------------- post-meeting pass
+
+
+class ItemMerge(BaseModel):
+    keep: str = Field(description="Id of the item to keep, e.g. n3.")
+    duplicates: list[str] = Field(description="Ids of items that say the same thing as keep.")
+
+
+class FinalNotes(BaseModel):
+    """The consolidation pass after the meeting ends."""
+
+    executive_summary: str = Field(
+        description="Executive summary of the whole meeting, at most 250 words."
+    )
+    add: list[NewItem] = Field(default_factory=list[NewItem])
+    update: list[ItemUpdate] = Field(default_factory=list[ItemUpdate])
+    resolve: list[ItemResolution] = Field(default_factory=list[ItemResolution])
+    merge: list[ItemMerge] = Field(default_factory=list[ItemMerge])
+
+
+class ChunkDigest(BaseModel):
+    """Map step for long meetings: one part of the transcript, condensed."""
+
+    summary: str = Field(description="What this part of the meeting covered, at most 200 words.")
+    highlights: list[NewItem] = Field(
+        default_factory=list[NewItem],
+        description="Candidate notes from this part, each citing its segments.",
+    )

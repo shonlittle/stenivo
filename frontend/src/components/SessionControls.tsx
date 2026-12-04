@@ -64,7 +64,7 @@ export function SessionControls({ status, allowed, busy, onAction }: Props) {
           disabled={!can('finish')}
           onClick={() => onAction('finish')}
         >
-          Finish meeting
+          {status === 'needs_attention' ? 'Retry summary' : 'Finish meeting'}
         </button>
       )}
     </div>
@@ -82,7 +82,7 @@ export function RecordingBadge({ status }: { status: MeetingStatus }) {
   }
   const labels: Partial<Record<MeetingStatus, string>> = {
     paused: 'Paused',
-    finalizing: 'Saving…',
+    finalizing: 'Writing summary…',
     completed: 'Saved',
     interrupted: 'Interrupted',
     needs_attention: 'Needs attention',

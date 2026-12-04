@@ -92,6 +92,7 @@ class NotesService:
             revision=await self._repo.revision(meeting_id),
             status=self._status.get(meeting_id, NotesStatus()),
             usage=await self._ledger.totals(meeting_id),
+            final_summary=await self._repo.final_summary(meeting_id),
         )
 
     def is_running(self, meeting_id: str) -> bool:
@@ -139,7 +140,14 @@ class NotesService:
         """Stop automatic passes; optionally process what's left first."""
         runner = self._runners.pop(meeting_id, None)
         if runner is not None and runner.task is not None:
-            runner.task.cancel()
+            if flush:
+                # Let a pass already waiting on the model finish and save:
+                # cancelling it would throw the answer away and pay for the
+                # same window again in the flush.
+                async with self._locks.setdefault(meeting_id, asyncio.Lock()):
+                    runner.task.cancel()
+            else:
+                runner.task.cancel()  # shutdown: don't wait for the model
             with contextlib.suppress(asyncio.CancelledError):
                 await runner.task
         if not flush:

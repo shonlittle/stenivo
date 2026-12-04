@@ -1,0 +1,466 @@
+{
+  "$defs": {
+    "ActionStatus": {
+      "enum": [
+        "open",
+        "done",
+        "cancelled"
+      ],
+      "title": "ActionStatus",
+      "type": "string"
+    },
+    "ExportMeeting": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "duration_ms": {
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ended At"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "language": {
+          "title": "Language",
+          "type": "string"
+        },
+        "llm_provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Llm Provider"
+        },
+        "meeting_type": {
+          "$ref": "#/$defs/MeetingType"
+        },
+        "mode": {
+          "title": "Mode",
+          "type": "string"
+        },
+        "participants": {
+          "items": {
+            "$ref": "#/$defs/ExportParticipant"
+          },
+          "title": "Participants",
+          "type": "array"
+        },
+        "started_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Started At"
+        },
+        "status": {
+          "$ref": "#/$defs/MeetingStatus"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "transcription_provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Transcription Provider"
+        },
+        "used_external_processing": {
+          "title": "Used External Processing",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "meeting_type",
+        "mode",
+        "status",
+        "language",
+        "created_at",
+        "started_at",
+        "ended_at",
+        "duration_ms",
+        "participants",
+        "transcription_provider",
+        "llm_provider",
+        "used_external_processing"
+      ],
+      "title": "ExportMeeting",
+      "type": "object"
+    },
+    "ExportNote": {
+      "additionalProperties": false,
+      "properties": {
+        "due_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Due Text"
+        },
+        "evidence": {
+          "description": "Ids of the transcript segments that support it",
+          "items": {
+            "type": "integer"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/NoteKind"
+        },
+        "origin": {
+          "$ref": "#/$defs/NoteOrigin"
+        },
+        "owner": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Owner"
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolution"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActionStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "text",
+        "origin",
+        "evidence"
+      ],
+      "title": "ExportNote",
+      "type": "object"
+    },
+    "ExportParticipant": {
+      "additionalProperties": false,
+      "properties": {
+        "email": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Email"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "role": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Role"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "ExportParticipant",
+      "type": "object"
+    },
+    "ExportSection": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/NoteKind"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title"
+      ],
+      "title": "ExportSection",
+      "type": "object"
+    },
+    "ExportSegment": {
+      "additionalProperties": false,
+      "properties": {
+        "edited": {
+          "default": false,
+          "title": "Edited",
+          "type": "boolean"
+        },
+        "end_ms": {
+          "title": "End Ms",
+          "type": "integer"
+        },
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "speaker": {
+          "title": "Speaker",
+          "type": "string"
+        },
+        "start_ms": {
+          "title": "Start Ms",
+          "type": "integer"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "start_ms",
+        "end_ms",
+        "source",
+        "speaker",
+        "text"
+      ],
+      "title": "ExportSegment",
+      "type": "object"
+    },
+    "ExportSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "description": "final: written after the meeting; rolling: the running summary",
+          "enum": [
+            "final",
+            "rolling"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "text"
+      ],
+      "title": "ExportSummary",
+      "type": "object"
+    },
+    "MeetingStatus": {
+      "enum": [
+        "draft",
+        "recording",
+        "paused",
+        "finalizing",
+        "completed",
+        "needs_attention",
+        "interrupted"
+      ],
+      "title": "MeetingStatus",
+      "type": "string"
+    },
+    "MeetingType": {
+      "enum": [
+        "general",
+        "technical",
+        "client_discovery",
+        "job_interview",
+        "recruiter_call",
+        "one_on_one",
+        "brainstorming",
+        "standup",
+        "presentation",
+        "personal",
+        "custom"
+      ],
+      "title": "MeetingType",
+      "type": "string"
+    },
+    "NoteKind": {
+      "enum": [
+        "discussion_point",
+        "decision",
+        "action_item",
+        "open_question",
+        "risk",
+        "follow_up"
+      ],
+      "title": "NoteKind",
+      "type": "string"
+    },
+    "NoteOrigin": {
+      "enum": [
+        "ai",
+        "user"
+      ],
+      "title": "NoteOrigin",
+      "type": "string"
+    }
+  },
+  "$id": "https://stenivo.local/schemas/meeting-export.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "exported_at": {
+      "format": "date-time",
+      "title": "Exported At",
+      "type": "string"
+    },
+    "generator": {
+      "const": "stenivo",
+      "default": "stenivo",
+      "title": "Generator",
+      "type": "string"
+    },
+    "manual_notes": {
+      "description": "The user's own notes, verbatim (Markdown)",
+      "title": "Manual Notes",
+      "type": "string"
+    },
+    "meeting": {
+      "$ref": "#/$defs/ExportMeeting"
+    },
+    "notes": {
+      "items": {
+        "$ref": "#/$defs/ExportNote"
+      },
+      "title": "Notes",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": "1",
+      "default": "1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "sections": {
+      "description": "Note sections in display order",
+      "items": {
+        "$ref": "#/$defs/ExportSection"
+      },
+      "title": "Sections",
+      "type": "array"
+    },
+    "summary": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExportSummary"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "transcript": {
+      "items": {
+        "$ref": "#/$defs/ExportSegment"
+      },
+      "title": "Transcript",
+      "type": "array"
+    }
+  },
+  "required": [
+    "exported_at",
+    "meeting",
+    "summary",
+    "sections",
+    "notes",
+    "manual_notes",
+    "transcript"
+  ],
+  "title": "MeetingExport",
+  "type": "object"
+}

@@ -39,6 +39,7 @@ function view(items: NoteItem[], overrides: Partial<NotesView> = {}): NotesView 
       last_call_input_tokens: 4000,
       last_call_output_tokens: 300,
     },
+    final_summary: null,
     ...overrides,
   }
 }
@@ -153,5 +154,33 @@ describe('AiNotesPanel', () => {
     renderPanel(view([]), { status: { state: 'running', message: null, last_run_at: null } })
     const header = screen.getByText('Updating notes…').parentElement as HTMLElement
     expect(within(header).getByRole('button', { name: /refresh notes/i })).toBeDisabled()
+  })
+
+  it('shows the final summary and unresolved questions first once the meeting ended', () => {
+    renderPanel(
+      view(
+        [
+          note({ id: 1, kind: 'open_question', text: 'Budget?', resolution: 'Approved' }),
+          note({ id: 2, kind: 'open_question', text: 'Who owns support?' }),
+        ],
+        {
+          final_summary: {
+            text: 'We agreed on Friday.\n\nBudget is approved.',
+            created_at: '2026-12-03T17:00:00Z',
+            model: 'claude-opus-5-5',
+          },
+        },
+      ),
+      { live: false },
+    )
+    const summary = screen.getByRole('region', { name: 'Summary' })
+    expect(within(summary).getAllByText(/./, { selector: 'p' })).toHaveLength(2)
+    expect(screen.queryByText('Summary so far')).not.toBeInTheDocument()
+    expect(screen.getByText('Final notes')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /refresh notes/i })).not.toBeInTheDocument()
+    expect(screen.getByText('· 1 unresolved')).toBeInTheDocument()
+    const texts = screen.getAllByTestId('note').map((n) => n.textContent ?? '')
+    expect(texts[0]).toContain('Who owns support?')
+    expect(texts[1]).toContain('Answered: Approved')
   })
 })

@@ -63,20 +63,19 @@ def system_prompt(template: Template) -> str:
     return _SYSTEM.format(sections=sections, summary_guidance=template.definition.summary_guidance)
 
 
-def _clock(ms: int) -> str:
+def clock_text(ms: int) -> str:
     seconds = ms // 1000
     return f"{seconds // 3600:02d}:{seconds // 60 % 60:02d}:{seconds % 60:02d}"
 
 
-def _escape(text: str) -> str:
+def escape_data(text: str) -> str:
     """Stop transcript text from closing or opening our data blocks."""
     return text.replace("<", "\u2039").replace(">", "\u203a")  # single angle quotes
 
 
 def segment_line(segment: SegmentRef, start_ms: int) -> str:
-    return f"[seg:{segment.id} {_clock(start_ms)} {_escape(segment.speaker_label)}] " + _escape(
-        segment.text
-    )
+    speaker = escape_data(segment.speaker_label)
+    return f"[seg:{segment.id} {clock_text(start_ms)} {speaker}] {escape_data(segment.text)}"
 
 
 def notes_state_json(items: Sequence[NoteItemView]) -> str:
@@ -94,7 +93,7 @@ def notes_state_json(items: Sequence[NoteItemView]) -> str:
         for item in items
         if not item.deleted
     ]
-    return _escape(json.dumps(rows, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+    return escape_data(json.dumps(rows, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
 
 
 def user_message(
@@ -104,12 +103,12 @@ def user_message(
     window: Sequence[tuple[SegmentRef, int]],
     participants: Sequence[str],
 ) -> str:
-    people = ", ".join(_escape(p) for p in participants) or "(not given)"
+    people = ", ".join(escape_data(p) for p in participants) or "(not given)"
     lines = "\n".join(segment_line(seg, start) for seg, start in window)
     return (
         f"<participants>\n{people}\n</participants>\n\n"
         f"<notes_so_far>\n{notes_state_json(items)}\n</notes_so_far>\n\n"
-        f"<summary_so_far>\n{_escape(rolling_summary) or '(none yet)'}\n</summary_so_far>\n\n"
+        f"<summary_so_far>\n{escape_data(rolling_summary) or '(none yet)'}\n</summary_so_far>\n\n"
         f"<new_transcript>\n{lines}\n</new_transcript>\n\n"
         "Return the changes to the notes for the new transcript above."
     )

@@ -250,6 +250,7 @@ describe('notes', () => {
         revision: 1,
       },
     ],
+    final_summary: null,
     rolling_summary: '',
     revision,
     status: { state: 'idle', message: null, last_run_at: null },

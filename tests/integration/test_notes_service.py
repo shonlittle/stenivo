@@ -253,12 +253,16 @@ async def test_runner_coalesces_refreshes_and_stop_flushes(
         )
 
     llm.push(answer, answer)
+    llm.latency_s = 0.3  # the first pass is still waiting on the model when stop arrives
     for _ in range(5):
         await svc.notes.refresh(mid)
-    await _until(lambda: len(seen) == 1)
+    await _until(lambda: len(llm.requests) == 1)  # sent, answer not back yet
     later = await say(svc, mid, ("Others", "The vendor confirmed a delay."))
-    await svc.notes.stop(mid, flush=True)  # processes the remainder, then stops
-    assert seen == [ids, later]
+    await svc.notes.stop(mid, flush=True)  # lets that pass save, then flushes the rest
+    assert seen == [ids, later]  # no window sent twice
+    view = await svc.notes.view(mid)
+    assert view.usage.calls == 2
+    assert view.items[0].evidence == ids + later
     assert not svc.notes.is_running(mid)
 
 

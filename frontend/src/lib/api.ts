@@ -22,6 +22,13 @@ export function sessionToken(): string | undefined {
 }
 
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await apiResponse(path, init)
+  if (response.status === 204) return undefined as T
+  return (await response.json()) as T
+}
+
+/** Like ``apiFetch`` but returns the raw response (downloads, plain text). */
+export async function apiResponse(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers)
   const token = sessionToken()
   if (token) headers.set('Authorization', `Bearer ${token}`)
@@ -48,8 +55,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     }
     throw new ApiError(response.status, message)
   }
-  if (response.status === 204) return undefined as T
-  return (await response.json()) as T
+  return response
 }
 
 /** FastAPI errors: a string, or a list of validation errors. */

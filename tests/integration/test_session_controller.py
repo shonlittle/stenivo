@@ -16,6 +16,7 @@ from stenivo.config import Settings
 from stenivo.domain.enums import AudioSource, MeetingStatus, RecordingMode
 from stenivo.domain.meeting import MeetingCreate
 from stenivo.domain.session import InvalidTransitionError, StartRequest
+from stenivo.llm.fake import DemoLLMProvider
 from stenivo.secrets import MemorySecretStore
 from stenivo.services import Overrides, Services
 from stenivo.session.controller import SessionError
@@ -51,6 +52,7 @@ def make_services(
     async def make(**overrides: Any) -> Services:
         overrides.setdefault("source_factory", replay())
         overrides.setdefault("transcriber_factory", lambda _user: FakeTranscriber())
+        overrides.setdefault("llm_factory", lambda _user: DemoLLMProvider())
         overrides.setdefault(
             "audio_backend", FakeBackend(devices=standard_devices(), default_index=0)
         )
@@ -105,7 +107,9 @@ async def test_full_lifecycle_records_transcribes_and_completes(svc: Services) -
     assert paused.allowed_actions == ["resume", "stop"]
     resumed = await svc.sessions.resume(meeting_id)
     assert resumed.status is MeetingStatus.RECORDING
-    done = await svc.sessions.stop(meeting_id)
+    stopped = await svc.sessions.stop(meeting_id)
+    assert stopped.status is MeetingStatus.FINALIZING
+    done = await svc.sessions.wait_finalized(meeting_id)
     collect()
 
     assert done.status is MeetingStatus.COMPLETED
@@ -149,6 +153,7 @@ async def test_invalid_commands(svc: Services) -> None:
     with pytest.raises(InvalidTransitionError):
         await svc.sessions.pause(meeting_id)
     await svc.sessions.stop(meeting_id)
+    await svc.sessions.wait_finalized(meeting_id)
     with pytest.raises(SessionError, match="completed"):
         await svc.sessions.start(meeting_id, StartRequest())
 
@@ -238,7 +243,9 @@ async def test_crash_recovery_resume_and_finish(make_services: Callable[..., Any
         # A second interrupted meeting can be finished without recording more.
         await restarted.session_store.transition(other_id, "start")
         await restarted.session_store.mark_interrupted(other_id)
-        finished = await restarted.sessions.finish(other_id)
+        finishing = await restarted.sessions.finish(other_id)
+        assert finishing.status is MeetingStatus.FINALIZING
+        finished = await restarted.sessions.wait_finalized(other_id)
         assert finished.status is MeetingStatus.COMPLETED
     finally:
         await restarted.stop()

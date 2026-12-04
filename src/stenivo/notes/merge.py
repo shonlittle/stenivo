@@ -22,7 +22,8 @@ from rapidfuzz import fuzz
 
 from stenivo.domain.enums import ActionStatus, NoteKind, NoteOrigin
 from stenivo.domain.notes import NoteItemView
-from stenivo.notes.validate import CleanDelta, NewNote, NoteChange
+from stenivo.notes.schemas import ItemMerge
+from stenivo.notes.validate import CleanDelta, NewNote, NoteChange, parse_ref
 
 SIMILARITY = 85.0
 _WORD = re.compile(r"[^\W_]+", re.UNICODE)
@@ -183,3 +184,84 @@ def apply_plan(items: list[NoteItemView], plan: MergePlan, *, next_id: int) -> l
             evidence=list(new.evidence),
         )
     return list(out.values())
+
+
+# ------------------------------------------------- post-meeting consolidation
+
+
+@dataclass(frozen=True)
+class Consolidation:
+    """Fold ``duplicates`` into ``keep``: their evidence moves, they are hidden."""
+
+    keep: int
+    duplicates: tuple[int, ...]
+
+
+def _removable(item: NoteItemView) -> bool:
+    """Only the AI's own, untouched items may be folded away."""
+    return item.origin is NoteOrigin.AI and not item.locked and not item.deleted
+
+
+def validate_merges(
+    merges: Iterable[ItemMerge], items: Iterable[NoteItemView]
+) -> list[Consolidation]:
+    """Keep the model's merge proposals that are safe to apply.
+
+    The kept item must exist; each duplicate must be a different, unlocked AI
+    item of the same kind. No item is used twice.
+    """
+    by_id = {item.id: item for item in items}
+    used: set[int] = set()
+    out: list[Consolidation] = []
+    for merge in merges:
+        keep_id = parse_ref(merge.keep)
+        keep = by_id.get(keep_id) if keep_id is not None else None
+        if keep is None or keep.deleted or keep.id in used:
+            continue
+        duplicates: list[int] = []
+        for ref in merge.duplicates:
+            dup_id = parse_ref(ref)
+            dup = by_id.get(dup_id) if dup_id is not None else None
+            if (
+                dup is None
+                or dup.id == keep.id
+                or dup.id in used
+                or dup.kind is not keep.kind
+                or not _removable(dup)
+            ):
+                continue
+            duplicates.append(dup.id)
+            used.add(dup.id)
+        if duplicates:
+            used.add(keep.id)
+            out.append(Consolidation(keep.id, tuple(duplicates)))
+    return out
+
+
+def find_duplicates(items: Iterable[NoteItemView]) -> list[Consolidation]:
+    """Deterministic dedupe over visible items (the same similarity rule as passes).
+
+    The user's item wins over the AI's; otherwise the older item is kept.
+    """
+    visible = sorted((i for i in items if not i.deleted), key=lambda i: i.id)
+    folded: set[int] = set()
+    groups: dict[int, list[int]] = {}
+    for index, first in enumerate(visible):
+        if first.id in folded:
+            continue
+        for second in visible[index + 1 :]:
+            if second.id in folded or second.kind is not first.kind:
+                continue
+            if not similar(first.text, second.text):
+                continue
+            if _removable(second):
+                keep, dup = first, second
+            elif _removable(first) and first.id not in groups:
+                keep, dup = second, first
+            else:
+                continue
+            groups.setdefault(keep.id, []).append(dup.id)
+            folded.add(dup.id)
+            if dup is first:
+                break
+    return [Consolidation(keep, tuple(dups)) for keep, dups in groups.items()]

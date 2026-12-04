@@ -49,8 +49,17 @@ def next_status(status: S, action: Action) -> S:
         raise InvalidTransitionError(status, action) from None
 
 
+#: Transitions the app makes itself when post-meeting processing ends.
+INTERNAL_ACTIONS: frozenset[Action] = frozenset({"complete", "fail"})
+
+
 def allowed_actions(status: S) -> list[Action]:
-    return [action for (current, action) in TRANSITIONS if current is status]
+    """What the user can do next (internal transitions are left out)."""
+    return [
+        action
+        for (current, action) in TRANSITIONS
+        if current is status and action not in INTERNAL_ACTIONS
+    ]
 
 
 # ------------------------------------------------------------------ API models
@@ -92,4 +101,7 @@ class SessionSnapshot(BaseModel):
     allowed_actions: list[Action]
     sources: list[SourceView] = []
     transcription: TranscriptionView | None = None
+    attention: str | None = Field(
+        default=None, description="Why the meeting needs attention (status needs_attention)"
+    )
     seq: int = 0

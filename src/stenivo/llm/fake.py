@@ -2,8 +2,9 @@
 
 ``ScriptedLLMProvider`` replays recorded outputs (or raises recorded errors)
 and keeps every request for assertions. ``DemoLLMProvider`` writes simple,
-evidence-linked notes from the transcript window so the UI can be shown
-without an API key (``STENIVO_LLM_PROVIDER=fake``).
+evidence-linked notes from the transcript window, and a placeholder summary
+after the meeting, so the UI can be shown without an API key
+(``STENIVO_LLM_PROVIDER=fake``).
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from pydantic import BaseModel
 
 from stenivo.domain.enums import NoteKind
 from stenivo.llm.base import LLMResult, ProviderError, Usage
-from stenivo.notes.schemas import NewItem, NotesDelta
+from stenivo.notes.schemas import ChunkDigest, FinalNotes, NewItem, NotesDelta
 
 Step = BaseModel | ProviderError | Callable[[str, str], BaseModel]
 
@@ -36,7 +37,7 @@ class ScriptedLLMProvider:
 
     def __init__(self, steps: Sequence[Step] = (), *, latency_s: float = 0.0) -> None:
         self._steps = list(steps)
-        self._latency = latency_s
+        self.latency_s = latency_s  # tests may change it mid-test
         self.requests: list[Request] = []
 
     def push(self, *steps: Step) -> None:
@@ -52,8 +53,8 @@ class ScriptedLLMProvider:
         max_tokens: int,
     ) -> LLMResult[T]:
         self.requests.append(Request(model, system, user, max_tokens))
-        if self._latency:
-            await asyncio.sleep(self._latency)
+        if self.latency_s:
+            await asyncio.sleep(self.latency_s)
         if not self._steps:
             raise AssertionError("ScriptedLLMProvider ran out of scripted outputs")
         step = self._steps.pop(0)
@@ -64,7 +65,7 @@ class ScriptedLLMProvider:
             output=output_type.model_validate(output.model_dump()),
             model=model,
             usage=Usage(input_tokens=len(user) // 4, output_tokens=200, cache_read_tokens=900),
-            latency_ms=round(self._latency * 1000),
+            latency_ms=round(self.latency_s * 1000),
         )
 
 
@@ -97,6 +98,8 @@ class DemoLLMProvider:
         max_tokens: int,
     ) -> LLMResult[T]:
         lines = _LINE.findall(user)
+        if output_type is FinalNotes or output_type is ChunkDigest:
+            return await self._final(user, lines, output_type)
         if output_type is not NotesDelta or not lines:
             raise ProviderError("The demo provider only writes incremental notes")
         ids = [int(seg_id) for seg_id, *_ in lines]
@@ -119,5 +122,30 @@ class DemoLLMProvider:
             output=output_type.model_validate(delta.model_dump()),
             model="demo",
             usage=Usage(input_tokens=len(user) // 4, output_tokens=60),
+            latency_ms=200,
+        )
+
+    async def _final[T: BaseModel](
+        self, user: str, lines: list[tuple[str, str, str, str]], output_type: type[T]
+    ) -> LLMResult[T]:
+        if lines:
+            speakers = ", ".join(sorted({speaker for _, _, speaker, _ in lines}))
+            text = (
+                f"Demo summary: {len(lines)} transcript lines from {speakers} "
+                f"between {lines[0][1]} and {lines[-1][1]}. A real summary needs an "
+                "Anthropic API key."
+            )
+        else:
+            text = "Demo summary of the condensed parts. A real summary needs an API key."
+        output: BaseModel = (
+            FinalNotes(executive_summary=text)
+            if output_type is FinalNotes
+            else ChunkDigest(summary=text)
+        )
+        await asyncio.sleep(0.2)
+        return LLMResult(
+            output=output_type.model_validate(output.model_dump()),
+            model="demo",
+            usage=Usage(input_tokens=len(user) // 4, output_tokens=80),
             latency_ms=200,
         )

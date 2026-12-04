@@ -25,7 +25,7 @@ from stenivo.llm.base import (
     Usage,
 )
 
-TIMEOUT_SECONDS = 120.0
+TIMEOUT_SECONDS = 300.0  # the post-meeting call reads a whole transcript
 SDK_RETRIES = 2  # the SDK retries connection errors, 408/409/429 and 5xx with backoff
 
 

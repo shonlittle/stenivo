@@ -16,12 +16,13 @@ from stenivo.audio.sources import ArraySource, Source
 from stenivo.config import Settings
 from stenivo.domain.enums import AudioSource, NoteKind
 from stenivo.llm.fake import ScriptedLLMProvider
-from stenivo.notes.schemas import NewItem, NotesDelta
+from stenivo.notes.schemas import FinalNotes, NewItem, NotesDelta
 from stenivo.secrets import MemorySecretStore
 from stenivo.services import Overrides, Services
 from stenivo.transcription.fake import FakeTranscriber
 from tests.audio_fakes import FakeBackend, silence, standard_devices, tone
 from tests.conftest import TEST_TOKEN
+from tests.session_helpers import wait_until_done
 
 AUDIO = np.concatenate([tone(1.0), silence(1.5), tone(1.0), silence(1.5)])
 
@@ -30,10 +31,12 @@ def source(kind: AudioSource, device_name: str) -> Source:
     return ArraySource(kind, AUDIO, realtime=True, name=device_name)
 
 
-def cite_everything(_system: str, user: str) -> NotesDelta:
+def cite_everything(system: str, user: str) -> NotesDelta | FinalNotes:
     import re
 
     ids = [int(x) for x in re.findall(r"\[seg:(\d+) ", user)]
+    if "The meeting has ended" in system:
+        return FinalNotes(executive_summary="We talked.")
     return NotesDelta(
         rolling_summary="Talked.",
         add=[NewItem(kind=NoteKind.DISCUSSION_POINT, text="Something was discussed", evidence=ids)],
@@ -131,7 +134,7 @@ def test_notes_need_the_token(settings: Settings, llm: ScriptedLLMProvider) -> N
 def test_recording_produces_notes_and_stop_flushes(
     api: TestClient, llm: ScriptedLLMProvider
 ) -> None:
-    llm.push(cite_everything, cite_everything, cite_everything)
+    llm.push(*[cite_everything] * 6)
     mid = new_meeting(api)
     with api.websocket_connect(
         f"ws://127.0.0.1/api/meetings/{mid}/events", subprotocols=["stenivo", TEST_TOKEN]
@@ -150,8 +153,10 @@ def test_recording_produces_notes_and_stop_flushes(
         assert event["notes"]["items"][0]["evidence"]
 
     stopped = api.post(f"/api/meetings/{mid}/session/stop").json()
-    assert stopped["status"] == "completed"
+    assert stopped["status"] == "finalizing"
+    assert wait_until_done(api, mid)["status"] == "completed"
     view = api.get(f"/api/meetings/{mid}/notes").json()
+    assert view["final_summary"]["text"] == "We talked."
     transcript = api.get(f"/api/meetings/{mid}/transcript").json()["items"]
     covered = {e for item in view["items"] for e in item["evidence"]}
     assert covered == {s["id"] for s in transcript}  # the flush processed the rest
