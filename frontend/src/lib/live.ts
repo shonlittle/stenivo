@@ -6,7 +6,13 @@
  * are keyed by segment id, so REST resync and live events merge cleanly.
  */
 
-import type { SessionSnapshot, SourceName, TranscriptSegment } from './types'
+import type {
+  NotesStatus,
+  NotesView,
+  SessionSnapshot,
+  SourceName,
+  TranscriptSegment,
+} from './types'
 
 export interface Interim {
   speaker_label: string
@@ -30,6 +36,8 @@ export interface LiveState {
   segments: TranscriptSegment[]
   interims: Partial<Record<SourceName, Interim>>
   transcription: { state: 'ok' | 'degraded'; message: string | null }
+  notes: NotesView | null
+  notesStatus: NotesStatus | null
 }
 
 export type LiveEvent =
@@ -79,6 +87,8 @@ export type LiveEvent =
       end_ms: number
     }
   | { type: 'transcription.status'; seq: number; state: 'ok' | 'degraded'; message: string | null }
+  | { type: 'notes.updated'; seq: number; notes: NotesView }
+  | { type: 'notes.status'; seq: number; status: NotesStatus }
   | { type: 'ping'; seq: number }
   | { type: 'resync' }
 
@@ -93,7 +103,15 @@ export function initialLive(): LiveState {
     segments: [],
     interims: {},
     transcription: { state: 'ok', message: null },
+    notes: null,
+    notesStatus: null,
   }
+}
+
+/** Apply notes fetched over REST unless live events already brought newer ones. */
+export function withNotes(state: LiveState, view: NotesView): LiveState {
+  if (state.notes && view.revision < state.notes.revision) return state
+  return { ...state, notes: view, notesStatus: state.notesStatus ?? view.status }
 }
 
 function source(state: LiveState, name: SourceName): SourceLive {
@@ -231,6 +249,10 @@ export function reduceLive(state: LiveState, event: LiveEvent, now: number): Liv
       }
     case 'transcription.status':
       return { ...next, transcription: { state: event.state, message: event.message } }
+    case 'notes.updated':
+      return { ...next, notes: event.notes, notesStatus: event.notes.status }
+    case 'notes.status':
+      return { ...next, notesStatus: event.status }
   }
 }
 

@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Sparkles, WifiOff } from 'lucide-react'
-import { useState } from 'react'
+import { AlertTriangle, WifiOff } from 'lucide-react'
+import { useCallback, useMemo, useState } from 'react'
 import { Group, Panel, Separator } from 'react-resizable-panels'
 import { useLocation, useParams } from 'react-router'
 
+import { AiNotesPanel } from '../components/AiNotesPanel'
 import { ConsentDialog } from '../components/ConsentDialog'
 import { LevelMeter } from '../components/LevelMeter'
 import { ManualNotes } from '../components/ManualNotes'
@@ -13,8 +14,15 @@ import { useLiveMeeting } from '../hooks/useLiveMeeting'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useNow } from '../hooks/useNow'
 import { elapsedMs, formatClock } from '../lib/live'
-import { getMeeting, renameMeeting, sessionAction } from '../lib/meetings'
-import type { MeetingDetail, SessionAction, SourceName } from '../lib/types'
+import {
+  deleteNote,
+  getMeeting,
+  patchNote,
+  refreshNotes,
+  renameMeeting,
+  sessionAction,
+} from '../lib/meetings'
+import type { MeetingDetail, NotePatch, SessionAction, SourceName } from '../lib/types'
 
 const SOURCES_BY_MODE: Record<string, SourceName[]> = {
   virtual: ['mic', 'system'],
@@ -39,7 +47,7 @@ export function MeetingPage() {
 function Meeting({ meeting }: { meeting: MeetingDetail }) {
   const location = useLocation()
   const client = useQueryClient()
-  const { state, connection, applySnapshot } = useLiveMeeting(meeting.id)
+  const { state, connection, applySnapshot, reloadNotes } = useLiveMeeting(meeting.id)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(
     (location.state as { error?: string } | null)?.error ?? null,
@@ -47,6 +55,7 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
   const [consentOpen, setConsentOpen] = useState(false)
   const [tab, setTab] = useState<'transcript' | 'ai' | 'notes'>('transcript')
   const narrow = useMediaQuery('(max-width: 720px)')
+  const [highlight, setHighlight] = useState<{ id: number } | null>(null)
 
   const snapshot = state.snapshot
   const status = snapshot?.status ?? meeting.status
@@ -84,6 +93,29 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
     }
   }
 
+  const startById = useMemo(
+    () => new Map(state.segments.map((s) => [s.id, s.start_ms])),
+    [state.segments],
+  )
+  const segmentStart = useCallback((id: number) => startById.get(id), [startById])
+
+  const jump = (segmentId: number) => {
+    if (narrow) setTab('transcript')
+    setHighlight({ id: segmentId })
+  }
+
+  const onPatch = async (noteId: number, patch: NotePatch) => {
+    await patchNote(meeting.id, noteId, patch)
+    await reloadNotes()
+  }
+  const onDelete = async (noteId: number) => {
+    await deleteNote(meeting.id, noteId)
+    await reloadNotes()
+  }
+  const onRefresh = () => {
+    refreshNotes(meeting.id).catch((e: Error) => setError(e.message))
+  }
+
   const warnings = Object.entries(state.sources).flatMap(([, live]) =>
     Object.entries(live?.warnings ?? {}).map(([code, message]) => ({ code, message })),
   )
@@ -92,6 +124,7 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
     <TranscriptView
       segments={state.segments}
       interims={state.interims}
+      highlight={highlight}
       emptyHint={
         recording ? 'Listening… text appears a moment after people speak.' : 'No transcript yet.'
       }
@@ -99,10 +132,16 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
   )
   const notes = <ManualNotes meetingId={meeting.id} initial={meeting.manual_notes} />
   const aiNotes = (
-    <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted">
-      <Sparkles aria-hidden className="size-5" />
-      AI notes (summary, decisions, action items) arrive in the next milestone.
-    </div>
+    <AiNotesPanel
+      notes={state.notes}
+      status={state.notesStatus}
+      live={Boolean(snapshot?.live)}
+      segmentStart={segmentStart}
+      onJump={jump}
+      onRefresh={onRefresh}
+      onPatch={onPatch}
+      onDelete={onDelete}
+    />
   )
 
   return (
@@ -169,8 +208,8 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
             <Separator className="w-1 bg-border transition-colors hover:bg-accent" />
             <Panel defaultSize="42" minSize="25">
               <div className="flex h-full flex-col">
-                <Tabs tab={tab === 'transcript' ? 'notes' : tab} onChange={setTab} hideTranscript />
-                <div className="min-h-0 flex-1">{tab === 'ai' ? aiNotes : notes}</div>
+                <Tabs tab={tab === 'transcript' ? 'ai' : tab} onChange={setTab} hideTranscript />
+                <div className="min-h-0 flex-1">{tab === 'notes' ? notes : aiNotes}</div>
               </div>
             </Panel>
           </Group>

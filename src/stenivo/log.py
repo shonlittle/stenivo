@@ -106,6 +106,18 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, default=str, ensure_ascii=False)
 
 
+#: Libraries whose DEBUG/INFO output can contain meeting content (SQL with
+#: parameters, HTTP request bodies). Held at WARNING unless content logging is on.
+CONTENT_BEARING_LOGGERS = (
+    "aiosqlite",
+    "sqlalchemy.engine",
+    "anthropic",
+    "httpx",
+    "httpx2",
+    "httpcore",
+)
+
+
 def configure_logging(
     *,
     level: str,
@@ -138,6 +150,9 @@ def configure_logging(
         handler._stenivo = True  # type: ignore[attr-defined]
         root.addHandler(handler)
     root.setLevel(level)
+    quiet = None if log_content else max(logging.WARNING, logging.getLevelNamesMapping()[level])
+    for name in CONTENT_BEARING_LOGGERS:
+        logging.getLogger(name).setLevel(quiet if quiet is not None else logging.NOTSET)
 
     if log_content:
         logging.getLogger(__name__).warning(

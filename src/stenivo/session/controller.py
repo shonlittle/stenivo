@@ -49,6 +49,7 @@ from stenivo.domain.session import (
     allowed_actions,
 )
 from stenivo.domain.user_settings import UserSettings
+from stenivo.notes.service import NotesService
 from stenivo.session.hub import EventHub
 from stenivo.storage.errors import ConflictError
 from stenivo.storage.sessions import SessionStore
@@ -57,6 +58,7 @@ from stenivo.storage.transcripts import TranscriptRepository
 from stenivo.transcription.base import (
     Transcriber,
     TranscriptEvent,
+    TranscriptFinal,
     TranscriptionStatus,
 )
 from stenivo.transcription.fake import FakeTranscriber
@@ -115,6 +117,7 @@ class SessionController:
         source_factory: SourceFactory | None = None,
         transcriber_factory: Callable[[UserSettings], Transcriber] | None = None,
         transcription_config: TranscriptionConfig | None = None,
+        notes: NotesService | None = None,
     ) -> None:
         self._env = env
         self._store = store
@@ -127,6 +130,7 @@ class SessionController:
         self._source_factory = source_factory or self._default_source
         self._transcriber_factory = transcriber_factory
         self._transcription_config = transcription_config
+        self._notes = notes
         self._active: _Active | None = None
         self._lock = asyncio.Lock()
 
@@ -262,6 +266,8 @@ class SessionController:
                 await self._store.revert_start(meeting_id, status)
                 raise SessionError(str(exc)) from exc
             active.heartbeat = asyncio.create_task(self._heartbeat(active))
+            if self._notes is not None:
+                await self._notes.start(meeting_id)
             logger.info("Recording started", extra={"meeting_id": meeting_id, "mode": mode.value})
             return await self._publish_state(meeting_id)
 
@@ -295,6 +301,7 @@ class SessionController:
                 logger.exception("Finalizing failed", extra={"meeting_id": meeting_id})
                 await self._store.transition(meeting_id, "fail")
                 return await self._publish_state(meeting_id)
+            await self._stop_notes(meeting_id, flush=True)
             await self._store.transition(meeting_id, "complete", ended_at=datetime.now(UTC))
             logger.info("Recording stopped", extra={"meeting_id": meeting_id})
             return await self._publish_state(meeting_id)
@@ -306,6 +313,7 @@ class SessionController:
                 raise SessionError("Stop the recording first")
             await self._store.transition(meeting_id, "finish")
             await self._publish_state(meeting_id)
+            await self._stop_notes(meeting_id, flush=True)
             # Post-meeting processing (summary, consolidation) arrives in M6.
             await self._store.transition(meeting_id, "complete", ended_at=datetime.now(UTC))
             return await self._publish_state(meeting_id)
@@ -317,6 +325,7 @@ class SessionController:
             if active is None:
                 return
             meeting_id = active.meeting_id
+            await self._stop_notes(meeting_id, flush=False)
             await self._wind_down(active)
             await self._store.mark_interrupted(meeting_id)
             logger.info("Recording interrupted by shutdown", extra={"meeting_id": meeting_id})
@@ -345,6 +354,15 @@ class SessionController:
                 )
         finally:
             self._active = None
+
+    async def _stop_notes(self, meeting_id: str, *, flush: bool) -> None:
+        """Notes are best effort: their failure never blocks saving the meeting."""
+        if self._notes is None:
+            return
+        try:
+            await self._notes.stop(meeting_id, flush=flush)
+        except Exception:
+            logger.exception("Stopping notes failed", extra={"meeting_id": meeting_id})
 
     def _require_active(self, meeting_id: str) -> _Active:
         active = self._active
@@ -454,4 +472,7 @@ class SessionController:
         if isinstance(event, TranscriptionStatus) and active and active.meeting_id == meeting_id:
             active.transcription_state = event.state
             active.transcription_message = event.message
+        # Persist-before-publish already happened in TranscriptionService.
         self._hub.publish(meeting_id, event.model_dump(mode="json"))
+        if isinstance(event, TranscriptFinal) and self._notes is not None:
+            self._notes.on_final(meeting_id, event.text)

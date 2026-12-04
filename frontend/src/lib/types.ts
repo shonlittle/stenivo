@@ -120,3 +120,55 @@ export interface StartRequest {
   mic_device?: string
   system_device?: string
 }
+
+export type NoteKind =
+  'discussion_point' | 'decision' | 'action_item' | 'open_question' | 'risk' | 'follow_up'
+
+export type ActionStatus = 'open' | 'done' | 'cancelled'
+
+export interface NoteItem {
+  id: number
+  kind: NoteKind
+  text: string
+  origin: 'ai' | 'user'
+  status: ActionStatus | null
+  owner: string | null
+  due_text: string | null
+  resolution: string | null
+  locked: boolean
+  deleted: boolean
+  evidence: number[]
+  revision: number
+}
+
+export interface NotesStatus {
+  state: 'idle' | 'waiting' | 'running' | 'error' | 'disabled'
+  message: string | null
+  last_run_at: string | null
+}
+
+export interface NotesUsage {
+  calls: number
+  failed_calls: number
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+  last_call_input_tokens: number
+  last_call_output_tokens: number
+}
+
+export interface NotesView {
+  meeting_id: string
+  items: NoteItem[]
+  rolling_summary: string
+  revision: number
+  status: NotesStatus
+  usage: NotesUsage
+}
+
+export interface NotePatch {
+  text?: string
+  owner?: string
+  due_text?: string
+  status?: ActionStatus
+}

@@ -101,15 +101,17 @@ src/stenivo/
     service.py            # per-meeting queue, interim, retry, gaps, persist-then-publish
     (cloud.py)            # M3b, after the vendor decision (PLAN D6)
   llm/
-    base.py               # LLMProvider protocol: parse(schema, system, messages)
-    anthropic.py          # Anthropic implementation, error mapping         (_describe_error from IA)
-    fake.py
-    prompts/              # versioned prompt templates (text files)
+    base.py               # LLMProvider protocol (parse → typed output + usage), ProviderError types
+    anthropic_provider.py # messages.parse, cached system prompt, error mapping
+    fake.py               # ScriptedLLMProvider (tests), DemoLLMProvider (demo/e2e)
   notes/
-    schemas.py            # NotesDelta, MeetingSummary (LLM I/O models)
-    incremental.py        # NotesEngine: windowing, scheduling, delta merge
-    dedupe.py             # normalization + fuzzy match + id reconciliation
-    finalize.py           # post-meeting consolidation & summary
+    schemas.py            # NotesDelta (the model's structured output)
+    prompts.py            # cache-stable system prompt, delimited user message (PROMPT_VERSION)
+    validate.py           # evidence + "no invented owner/due" checks
+    merge.py              # normalisation + fuzzy match, locks, tombstones
+    scheduler.py          # NotesTrigger: time/word thresholds, coalescing, backoff
+    service.py            # NotesService: per-meeting runner, passes, ledger, events
+    (finalize.py)         # M6: post-meeting consolidation & summary
   templates/              # template registry; "general" seeded in Phase 1
   session/
     controller.py         # SessionController finite-state machine
@@ -217,9 +219,21 @@ in-flight call per meeting; triggers coalesce).
 
 **Input window** per call:
 1. System prompt (template-specific extraction rules, injection guard) — stable → prompt-cached.
-2. Current notes state as compact JSON with stable item ids (`D3`, `A7`…).
+2. Current notes state as compact JSON with stable item ids (`n12`, the database id).
 3. Rolling summary of everything before the window (≤ 300 words, maintained by the model).
-4. Only the **new** final segments since the last processed segment id, each tagged `[seg:1234 00:12:05 Others]`.
+4. Only the **new** final segments since the last processed segment id, each tagged `[seg:1234 00:12:05 Others]`,
+   capped at about 2,500 words; a longer backlog (e.g. after an outage) is
+   worked through in consecutive passes.
+
+Data blocks (`<participants>`, `<notes_so_far>`, `<summary_so_far>`,
+`<new_transcript>`) have `<`/`>` replaced so transcript text can't close them.
+The last processed segment id is stored with the rolling summary
+(`meeting_summaries.kind = rolling`), so an interrupted meeting resumes where
+its notes stopped. Each pass is written in one transaction with a
+`notes_revisions` snapshot (the last 200 are kept). Words that have waited
+three intervals are processed even below the word threshold (short meetings);
+failures back off 15 s → 5 min while recording and transcription continue.
+Stop and finish run a final pass over whatever is left.
 
 **Output** (Pydantic, via `messages.parse`):
 
@@ -237,12 +251,13 @@ Prompt and validator require evidence for every item; **owner/due must be
 null unless explicitly stated** in the cited segments. A post-validator drops
 items whose evidence ids are not in the window or known state.
 
-**Merge & dedupe** (`notes/dedupe.py`, deterministic, unit/property tested):
+**Merge & dedupe** (`notes/merge.py`, deterministic, unit/property tested):
 - `update`/`resolve` must reference existing ids, otherwise discarded.
 - `add` items are normalised (casefold, punctuation, stop words) and compared
   with existing items of the same kind using token-set similarity
-  (`rapidfuzz`); ≥ 0.85 → merge evidence into the existing item instead of
-  adding.
+  (`rapidfuzz`): token-sort ratio ≥ 85, or token-set ratio ≥ 92 when the
+  shorter text has at least four content words → merge evidence (and fill a
+  missing owner/due date) into the existing item instead of adding.
 - User-edited or user-deleted items are locked; the model can't change or
   resurrect them (`origin=user`, tombstones).
 
@@ -360,9 +375,10 @@ REST (`/api`, JSON, Pydantic models, token header):
 | POST | `/meetings/{id}/session/{start,pause,resume,stop}` | lifecycle (start takes optional devices) |
 | POST | `/meetings/{id}/session/finish` | finish an interrupted / failed meeting |
 | GET | `/meetings/{id}/transcript` | paginated segments |
-| GET/PATCH | `/meetings/{id}/notes`, `/notes/{note_id}` | AI notes; user edits lock items |
+| GET | `/meetings/{id}/notes` | notes, rolling summary, status, token usage |
+| POST/PATCH/DELETE | `/meetings/{id}/notes`, `/notes/{note_id}` | user add/edit (locks) / delete (tombstone) |
 | PUT | `/meetings/{id}/manual-notes` | user notes (debounced autosave) |
-| POST | `/meetings/{id}/notes/refresh` | on-demand incremental pass |
+| POST | `/meetings/{id}/notes/refresh` | on-demand incremental pass (202; coalesces) |
 | GET | `/meetings/{id}/export?format=md|txt|json` | exports (clipboard copy is client-side) |
 | GET/PATCH | `/settings` | non-secret settings |
 | PUT/DELETE | `/settings/credentials/{provider}` | write-only; GET returns `{configured: bool}` |
@@ -371,8 +387,8 @@ REST (`/api`, JSON, Pydantic models, token header):
 
 WebSocket `/api/meetings/{id}/events`: server → client events `hello`
 (snapshot), `session.state`, `audio.level`, `source.status`, `audio.warning`,
-`transcript.interim | final | gap`, `transcription.status`, `ping`, `resync`
-(and `notes.*` from M5). Each event has a monotonic `seq` within the server
+`transcript.interim | final | gap`, `transcription.status`, `notes.updated`
+(full notes view), `notes.status`, `ping`, `resync`. Each event has a monotonic `seq` within the server
 process; every `hello` sets the client's baseline and the client then fetches
 transcript lines newer than the last one it has, so reconnects and backend
 restarts lose nothing. Browsers can't set WebSocket headers, so the session
@@ -408,7 +424,11 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
 - Secrets only in Keychain; never returned by the API; redaction filter on
   logs scrubs `sk-` style tokens and known secret values.
 - Content logging off by default (`STENIVO_LOG_CONTENT=false`); logs record
-  ids, lengths, timings.
+  ids, lengths, timings, token counts. Library loggers that would print SQL
+  parameters or HTTP request bodies (`sqlalchemy.engine`, `aiosqlite`,
+  `anthropic`, `httpx*`) are held at WARNING even at `STENIVO_LOG_LEVEL=DEBUG`.
+- No network in tests: outside `-m live`, constructing the Anthropic client
+  fails the test.
 - External processing is explicit: a meeting records which providers saw its
   data; the start screen states "Audio stays on this Mac" vs "Audio is sent to
   <provider>".

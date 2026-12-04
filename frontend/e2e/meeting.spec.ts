@@ -19,6 +19,19 @@ test('record, pause, resume and stop a meeting; transcript survives a reload', a
   })
   await expect(transcript.getByText('Me', { exact: true }).first()).toBeVisible({ timeout: 15_000 })
 
+  // AI notes (demo provider): refresh on demand, then follow an evidence link.
+  const aiNotes = page.getByLabel('AI notes')
+  await page.getByRole('button', { name: /refresh notes/i }).click()
+  const note = aiNotes.getByTestId('note').first()
+  await expect(note).toContainText('Demo ', { timeout: 15_000 })
+  await note
+    .getByRole('button', { name: /show source at/i })
+    .first()
+    .click()
+  await expect(transcript.locator('li.bg-accent-soft')).toHaveCount(1)
+  await expect(page.getByText(/1 AI call/)).toBeVisible()
+
+  await page.getByRole('tab', { name: 'My notes' }).click()
   await page.getByLabel('My notes').fill('Decide on the launch date')
 
   await page.getByRole('button', { name: 'Pause' }).click()
@@ -44,6 +57,8 @@ test('record, pause, resume and stop a meeting; transcript survives a reload', a
 
   await page.reload()
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+  await expect(aiNotes.getByTestId('note').first()).toContainText('Demo ')
+  await page.getByRole('tab', { name: 'My notes' }).click()
   await expect(page.getByLabel('My notes')).toHaveValue('Decide on the launch date')
   await expect(transcript.locator('li').first()).toBeVisible()
 })

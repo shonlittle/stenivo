@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from stenivo import log
-from stenivo.log import REDACTED, configure_logging, content, redact
+from stenivo.log import CONTENT_BEARING_LOGGERS, REDACTED, configure_logging, content, redact
 
 SECRET = "my-registered-secret-value"
 
@@ -104,3 +104,13 @@ def test_configure_logging_is_idempotent(tmp_path: Path) -> None:
     ours = [h for h in logging.getLogger().handlers if getattr(h, "_stenivo", False)]
     assert len(ours) == 2  # one stream + one file
     configure_logging(level="INFO", log_content=False, secrets=[], log_dir=None)
+
+
+def test_libraries_that_log_content_stay_quiet_at_debug(log_file: Path) -> None:
+    # log_file configured DEBUG without content logging.
+    for name in CONTENT_BEARING_LOGGERS:
+        assert not logging.getLogger(name).isEnabledFor(logging.INFO), name
+    configure_logging(level="DEBUG", log_content=True, secrets=[], log_dir=log_file.parent)
+    assert logging.getLogger("anthropic").isEnabledFor(logging.DEBUG)
+    for name in CONTENT_BEARING_LOGGERS:
+        logging.getLogger(name).setLevel(logging.NOTSET)
