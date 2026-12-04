@@ -36,6 +36,20 @@ describe('SessionControls', () => {
     expect(screen.getByRole('button', { name: 'Resume recording' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Finish meeting' })).toBeDisabled()
   })
+
+  it('offers a retry when the summary could not be written', async () => {
+    const onAction = vi.fn()
+    render(
+      <SessionControls
+        status="needs_attention"
+        allowed={['finish']}
+        busy={false}
+        onAction={onAction}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Retry summary' }))
+    expect(onAction).toHaveBeenCalledWith('finish')
+  })
 })
 
 describe('TranscriptView', () => {

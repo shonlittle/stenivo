@@ -96,7 +96,7 @@ def is_stated(value: str, cited: Iterable[SegmentRef]) -> bool:
     return False
 
 
-def _parse_ref(ref: str) -> int | None:
+def parse_ref(ref: str) -> int | None:
     match = _REF.match(ref.strip().casefold())
     return int(match.group(1)) if match else None
 
@@ -137,7 +137,7 @@ def validate_delta(
         )
 
     for upd in delta.update:
-        item_id = _parse_ref(upd.id)
+        item_id = parse_ref(upd.id)
         target = by_id.get(item_id) if item_id is not None else None
         cited = evidence(upd.evidence)
         if target is None or target.locked or target.deleted or not cited:
@@ -156,7 +156,7 @@ def validate_delta(
         )
 
     for res in delta.resolve:
-        item_id = _parse_ref(res.id)
+        item_id = parse_ref(res.id)
         target = by_id.get(item_id) if item_id is not None else None
         cited = evidence(res.evidence)
         resolution = _clean(res.resolution, MAX_TEXT)

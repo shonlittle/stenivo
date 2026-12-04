@@ -90,6 +90,8 @@ export interface SessionSnapshot {
     state: 'ok' | 'degraded' | 'idle'
     message: string | null
   } | null
+  /** Why post-meeting processing needs attention (status needs_attention). */
+  attention?: string | null
   seq: number
 }
 
@@ -157,6 +159,12 @@ export interface NotesUsage {
   last_call_output_tokens: number
 }
 
+export interface FinalSummary {
+  text: string
+  created_at: string
+  model: string | null
+}
+
 export interface NotesView {
   meeting_id: string
   items: NoteItem[]
@@ -164,7 +172,11 @@ export interface NotesView {
   revision: number
   status: NotesStatus
   usage: NotesUsage
+  /** Written once the meeting has ended (post-meeting processing). */
+  final_summary: FinalSummary | null
 }
+
+export type ExportFormat = 'md' | 'txt' | 'json'
 
 export interface NotePatch {
   text?: string

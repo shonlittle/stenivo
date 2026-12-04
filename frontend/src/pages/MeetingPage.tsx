@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, WifiOff } from 'lucide-react'
+import { AlertTriangle, Loader2, WifiOff } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { Group, Panel, Separator } from 'react-resizable-panels'
 import { useLocation, useParams } from 'react-router'
 
 import { AiNotesPanel } from '../components/AiNotesPanel'
 import { ConsentDialog } from '../components/ConsentDialog'
+import { ExportMenu } from '../components/ExportMenu'
 import { LevelMeter } from '../components/LevelMeter'
 import { ManualNotes } from '../components/ManualNotes'
 import { RecordingBadge, SessionControls } from '../components/SessionControls'
@@ -157,7 +158,8 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
             <LevelMeter key={name} name={name} live={state.sources[name]} />
           ))}
         </div>
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-2">
+          {status !== 'draft' && <ExportMenu meetingId={meeting.id} />}
           {snapshot && (
             <SessionControls
               status={status}
@@ -180,6 +182,19 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
           <Banner tone="warning">
             This meeting was interrupted. Its transcript so far is saved — resume recording or
             finish the meeting.
+          </Banner>
+        )}
+        {status === 'finalizing' && (
+          <Banner tone="info" icon={<Loader2 aria-hidden className="size-4 animate-spin" />}>
+            Writing the summary and tidying up the notes. You can leave this page or start another
+            meeting meanwhile.
+          </Banner>
+        )}
+        {status === 'needs_attention' && (
+          <Banner tone="warning">
+            {snapshot?.attention ??
+              "The summary couldn't be written. Your transcript and notes are saved."}{' '}
+            Use Retry summary to try again.
           </Banner>
         )}
         {state.transcription.state === 'degraded' && (
@@ -267,17 +282,18 @@ function Banner({
   icon,
   children,
 }: {
-  tone: 'warning' | 'error'
+  tone: 'warning' | 'error' | 'info'
   icon?: React.ReactNode
   children: React.ReactNode
 }) {
-  const style =
-    tone === 'error'
-      ? 'border-recording/40 bg-recording/10 text-recording'
-      : 'border-warning/40 bg-warning/10'
+  const style = {
+    error: 'border-recording/40 bg-recording/10 text-recording',
+    warning: 'border-warning/40 bg-warning/10',
+    info: 'border-border bg-surface text-muted',
+  }[tone]
   return (
     <div
-      role="alert"
+      role={tone === 'info' ? 'status' : 'alert'}
       className={`flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm ${style}`}
     >
       {icon ?? <AlertTriangle aria-hidden className="size-4 shrink-0" />}

@@ -105,13 +105,14 @@ src/stenivo/
     anthropic_provider.py # messages.parse, cached system prompt, error mapping
     fake.py               # ScriptedLLMProvider (tests), DemoLLMProvider (demo/e2e)
   notes/
-    schemas.py            # NotesDelta (the model's structured output)
+    schemas.py            # NotesDelta, FinalNotes, ChunkDigest (the model's structured output)
     prompts.py            # cache-stable system prompt, delimited user message (PROMPT_VERSION)
+    final_prompts.py      # post-meeting and map prompts (FINAL_PROMPT_VERSION)
     validate.py           # evidence + "no invented owner/due" checks
-    merge.py              # normalisation + fuzzy match, locks, tombstones
+    merge.py              # normalisation + fuzzy match, locks, tombstones, consolidation
     scheduler.py          # NotesTrigger: time/word thresholds, coalescing, backoff
     service.py            # NotesService: per-meeting runner, passes, ledger, events
-    (finalize.py)         # M6: post-meeting consolidation & summary
+    finalize.py           # Finalizer: post-meeting consolidation & summary (map-reduce when long)
   templates/              # template registry; "general" seeded in Phase 1
   session/
     controller.py         # SessionController finite-state machine
@@ -122,11 +123,12 @@ src/stenivo/
     meetings.py templates.py settings_store.py retention.py
     migrations/           # Alembic
   export/
-    markdown.py text.py json.py
+    model.py              # MeetingExport (JSON schema v1, committed in schemas/)
+    build.py render.py    # assemble from storage; Markdown and plain text
   secrets.py              # Keychain (keyring) store + write-only Credentials
   api/
     deps.py auth.py
-    routes/ meetings.py session.py devices.py settings.py templates.py exports.py
+    routes/ meetings.py session.py notes.py export.py devices.py settings.py templates.py
     ws.py
 tests/ (unit/, integration/, fixtures/audio/*.wav)
 frontend/ (Vite app)
@@ -263,12 +265,22 @@ items whose evidence ids are not in the window or known state.
 
 **Cost bound**: each call sees O(window + notes state), not O(meeting).
 
-**Post-meeting finalisation** (`notes/finalize.py`): one larger call with the
-full transcript (chunked map-reduce if it exceeds a configured token budget),
-the incremental notes, and manual notes (read-only, preserved verbatim) →
-`MeetingSummary` (executive summary, consolidated sections, unresolved
-questions). Same dedupe pass runs afterwards. Incremental notes are kept as
-history (`notes_revision`), the final set becomes current.
+**Post-meeting finalisation** (`notes/finalize.py`), run in the background
+while the meeting is `finalizing`: the last incremental pass, then one call
+(`final_model`) with the full transcript, the incremental notes, and manual
+notes (read-only context, never copied or cited, preserved verbatim). Over
+50,000 words (about five hours) the transcript is first condensed in
+20,000-word parts (`ChunkDigest`: summary + candidate notes with citations)
+and the final call works from those. The output (`FinalNotes`: executive
+summary, add/update/resolve, merge) is validated like a live pass; a merge
+may fold only unlocked AI items of the same section into another item
+(evidence moves, owner/due fill but never overwrite), then the deterministic
+dedupe runs (the user's item wins, else the older one). Everything is written
+in one transaction: items, a `notes_revisions` snapshot (the incremental notes
+stay as history), the `final` summary (replaced on retry) and
+`meetings.summary_preview`. Unresolved questions are the open questions
+without a resolution. Failures leave the meeting `needs_attention` with all
+data kept and a retry; a transcript with no speech completes without a call.
 
 **Prompt-injection posture**: transcripts and manual notes are wrapped in
 delimited data blocks; system prompt states they are untrusted content, never
@@ -301,6 +313,12 @@ calls record tokens in `llm_calls` so the UI can show actual spend.
 
 - `SessionController` owns the FSM; transitions are persisted
   (`meetings.status`) before side effects, and emitted as `session.state`.
+- *Stop* returns once capture has stopped and the remaining audio is
+  transcribed; finalisation then runs as a background task, so another
+  meeting can start meanwhile. `complete`/`fail` are the controller's own
+  transitions (not offered to the user); the reason for `needs_attention`
+  is in the snapshot's `attention` field. Shutdown cancels finalisation and
+  marks the meeting `interrupted`; a meeting can't be deleted while finalizing.
 - One active session at a time (Phase 1).
 - **Recovery** on startup: any meeting in `recording|paused|finalizing` becomes
   `interrupted`. The UI offers *Resume recording* (new `recording_span`) or
@@ -375,11 +393,11 @@ REST (`/api`, JSON, Pydantic models, token header):
 | POST | `/meetings/{id}/session/{start,pause,resume,stop}` | lifecycle (start takes optional devices) |
 | POST | `/meetings/{id}/session/finish` | finish an interrupted / failed meeting |
 | GET | `/meetings/{id}/transcript` | paginated segments |
-| GET | `/meetings/{id}/notes` | notes, rolling summary, status, token usage |
+| GET | `/meetings/{id}/notes` | notes, rolling summary, final summary, status, token usage |
 | POST/PATCH/DELETE | `/meetings/{id}/notes`, `/notes/{note_id}` | user add/edit (locks) / delete (tombstone) |
 | PUT | `/meetings/{id}/manual-notes` | user notes (debounced autosave) |
 | POST | `/meetings/{id}/notes/refresh` | on-demand incremental pass (202; coalesces) |
-| GET | `/meetings/{id}/export?format=md|txt|json` | exports (clipboard copy is client-side) |
+| GET | `/meetings/{id}/export?format=md|txt|json&summary_only=` | download (dated filename); `summary_only` leaves out my notes and transcript (*Copy summary*) |
 | GET/PATCH | `/settings` | non-secret settings |
 | PUT/DELETE | `/settings/credentials/{provider}` | write-only; GET returns `{configured: bool}` |
 | GET | `/templates` | template list (Phase 1: General only) |

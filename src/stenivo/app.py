@@ -18,6 +18,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from stenivo import __version__
 from stenivo.api.routes import (
     devices,
+    export,
     meetings,
     notes,
     session,
@@ -110,6 +111,7 @@ def create_app(
         transcription.router,
         session.router,
         notes.router,
+        export.router,
     ):
         app.include_router(router)
     _install_error_handlers(app)

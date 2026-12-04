@@ -1,6 +1,7 @@
-import { apiFetch, sessionToken } from './api'
+import { apiFetch, apiResponse, sessionToken } from './api'
 import type {
   DeviceList,
+  ExportFormat,
   MeetingCreate,
   MeetingDetail,
   ModelStatus,
@@ -70,6 +71,25 @@ export const patchNote = (id: string, noteId: number, patch: NotePatch) =>
 
 export const deleteNote = (id: string, noteId: number) =>
   apiFetch<undefined>(`/meetings/${id}/notes/${noteId}`, { method: 'DELETE' })
+
+export interface ExportFile {
+  filename: string
+  blob: Blob
+}
+
+/** The meeting as a file; the server names it (date and title). */
+export async function getExport(id: string, format: ExportFormat): Promise<ExportFile> {
+  const response = await apiResponse(`/meetings/${id}/export?format=${format}`)
+  const disposition = response.headers.get('Content-Disposition') ?? ''
+  const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? `meeting.${format}`
+  return { filename, blob: await response.blob() }
+}
+
+/** Summary, notes and action items as Markdown (no transcript), for the clipboard. */
+export async function getSummaryMarkdown(id: string): Promise<string> {
+  const response = await apiResponse(`/meetings/${id}/export?format=md&summary_only=true`)
+  return response.text()
+}
 
 /** WebSocket for a meeting's live events; the token travels as a subprotocol. */
 export function openMeetingSocket(id: string): WebSocket {

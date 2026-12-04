@@ -54,6 +54,8 @@ def test_every_status_is_reachable_and_completed_is_terminal() -> None:
     reachable = {S.DRAFT, S.INTERRUPTED} | set(TRANSITIONS.values())
     assert reachable == set(S)
     assert allowed_actions(S.COMPLETED) == []
+    assert allowed_actions(S.FINALIZING) == []  # complete/fail are the app's, not the user's
+    assert allowed_actions(S.NEEDS_ATTENTION) == ["finish"]
     assert set(allowed_actions(S.RECORDING)) == {"pause", "stop"}
 
 

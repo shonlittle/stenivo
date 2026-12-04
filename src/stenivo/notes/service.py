@@ -92,6 +92,7 @@ class NotesService:
             revision=await self._repo.revision(meeting_id),
             status=self._status.get(meeting_id, NotesStatus()),
             usage=await self._ledger.totals(meeting_id),
+            final_summary=await self._repo.final_summary(meeting_id),
         )
 
     def is_running(self, meeting_id: str) -> bool:

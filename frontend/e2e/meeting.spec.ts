@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises'
+
 import { expect, test } from '@playwright/test'
 
 test('record, pause, resume and stop a meeting; transcript survives a reload', async ({ page }) => {
@@ -54,6 +56,23 @@ test('record, pause, resume and stop a meeting; transcript survives a reload', a
   await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 })
   await expect(page).toHaveTitle('Stenivo')
   await expect(page.getByLabel('Meeting title')).toHaveValue('E2E planning')
+
+  // Post-meeting processing (demo provider) wrote the summary.
+  await page.getByRole('tab', { name: 'AI notes' }).click()
+  await expect(page.getByRole('region', { name: 'Summary' })).toContainText('Demo summary')
+  await expect(page.getByRole('button', { name: /refresh notes/i })).toHaveCount(0)
+
+  // Export the meeting as Markdown.
+  await page.getByRole('button', { name: /export/i }).click()
+  const downloading = page.waitForEvent('download')
+  await page.getByRole('menuitem', { name: 'Markdown (.md)' }).click()
+  const download = await downloading
+  expect(download.suggestedFilename()).toMatch(/^\d{4}-\d\d-\d\d-e2e-planning\.md$/)
+  const exported = await readFile((await download.path()) ?? '', 'utf8')
+  expect(exported).toContain('# E2E planning')
+  expect(exported).toContain('## Summary')
+  expect(exported).toContain('Decide on the launch date')
+  expect(exported).toContain('## Transcript')
 
   await page.reload()
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()

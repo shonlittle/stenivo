@@ -15,11 +15,13 @@ from stenivo.app import create_app
 from stenivo.audio.sources import ArraySource, Source
 from stenivo.config import Settings
 from stenivo.domain.enums import AudioSource
+from stenivo.llm.fake import DemoLLMProvider
 from stenivo.secrets import MemorySecretStore
 from stenivo.services import Overrides
 from stenivo.transcription.fake import FakeTranscriber
 from tests.audio_fakes import FakeBackend, silence, standard_devices, tone
 from tests.conftest import TEST_TOKEN
+from tests.session_helpers import wait_until_done
 
 AUDIO = np.concatenate([tone(1.0), silence(1.5), tone(1.0), silence(1.5)])
 PROTOCOLS = ["stenivo", TEST_TOKEN]
@@ -38,6 +40,7 @@ def api(settings: Settings) -> Iterator[TestClient]:
             audio_backend=FakeBackend(devices=standard_devices(), default_index=0),
             source_factory=source,
             transcriber_factory=lambda _u: FakeTranscriber(),
+            llm_factory=lambda _u: DemoLLMProvider(),
         ),
     )
     with TestClient(app, base_url="http://127.0.0.1") as client:
@@ -67,8 +70,12 @@ def test_session_rest_flow(api: TestClient) -> None:
     assert api.post(f"/api/meetings/{meeting_id}/session/pause").status_code == 409
     assert api.post(f"/api/meetings/{meeting_id}/session/resume").json()["status"] == "recording"
     stopped = api.post(f"/api/meetings/{meeting_id}/session/stop").json()
-    assert stopped["status"] == "completed"
+    assert stopped["status"] == "finalizing"
+    assert stopped["allowed_actions"] == []
     assert api.get("/api/session").json() == {"meeting_id": None}
+    done = wait_until_done(api, meeting_id)
+    assert done["status"] == "completed"
+    assert done["attention"] is None
 
 
 def test_session_errors(api: TestClient) -> None:

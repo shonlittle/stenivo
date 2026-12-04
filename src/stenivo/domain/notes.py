@@ -48,6 +48,14 @@ class NotesUsage(BaseModel):
     last_call_output_tokens: int = 0
 
 
+class FinalSummaryView(BaseModel):
+    """The executive summary written once the meeting ended."""
+
+    text: str
+    created_at: datetime
+    model: str | None = None
+
+
 class NotesView(BaseModel):
     meeting_id: str
     items: list[NoteItemView]  # deleted items are never included
@@ -55,6 +63,7 @@ class NotesView(BaseModel):
     revision: int = 0
     status: NotesStatus = Field(default_factory=NotesStatus)
     usage: NotesUsage = Field(default_factory=NotesUsage)
+    final_summary: FinalSummaryView | None = None  # set when post-meeting processing ran
 
 
 class NoteCreate(BaseModel):

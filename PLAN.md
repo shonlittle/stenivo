@@ -4,8 +4,8 @@
 >
 > **Current state:** Architecture approved 2026-12-03 with all recommended
 > options (D1–D5, D7–D9). D6 (cloud STT vendor) is still open and only blocks M3b.
-> M0–M4 merged (PRs #1–#5). M5 complete on branch `m5-ai-notes`; M3b waits
-> for D6; M6 next.
+> M0–M5 merged (PRs #1–#6). M6 complete on branch `m6-post-meeting`; M3b waits
+> for D6; M7 next.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -195,7 +195,7 @@ WARNING unless content logging is on. Tests: 283 backend (+2 slow, +1 live
 eval), 48 frontend, 1 Playwright e2e (now includes AI notes). The live eval
 has not been run here (no API key in this environment).
 
-### M6 — Post-meeting processing & export ☐
+### M6 — Post-meeting processing & export ☑
 Tasks: stop → drain audio → finalise transcription → final summary
 (map-reduce for long transcripts) → consolidate/dedupe → save → `completed`;
 retryable `needs_attention`; manual notes preserved verbatim; exporters
@@ -205,6 +205,31 @@ actions, unresolved questions; failure leaves a retry button and all data;
 exports open cleanly and round-trip JSON schema validation.
 Tests: finalisation pipeline with fakes, chunking boundaries, exporter
 snapshot tests, JSON schema test.
+Delivered: stop now returns once capture has stopped and the last audio is
+transcribed; post-meeting processing runs in the background while the
+meeting is `finalizing` (another meeting can be recorded meanwhile). The
+`Finalizer` (`notes/finalize.py`) runs the last incremental pass, then one
+call with the whole transcript, the running notes and the user's notes
+(read-only context), or — over 50,000 words — condenses 20,000-word parts
+first (map) and works from those digests (reduce). Its answer goes through
+the same validation as live passes; the model's merges are checked (only
+unlocked AI items of the same section can be folded away), then the
+deterministic dedupe runs, all in one transaction with a revision snapshot,
+the final summary (replaced on retry) and the meeting's summary preview.
+A failure (no key, service down, unusable answer) leaves the meeting in
+`needs_attention` with every line and note kept, the reason in the session
+snapshot (`attention`) and a *Retry summary* button; a missing key is not
+counted as a call or as external processing. Shutdown while finalizing
+leaves the meeting interrupted (finishable); deleting waits until it ends.
+Exports: `GET /api/meetings/{id}/export?format=md|txt|json` (dated ASCII
+filename, `summary_only` for *Copy summary*), JSON validated against the
+committed schema `schemas/meeting-export.v1.json`. UI: final summary at the
+top of AI notes, unresolved questions first, Export menu (Markdown, text,
+JSON, copy summary), finalizing and needs-attention banners. Tests: 317
+backend (+2 slow, +1 live eval), 53 frontend, 1 Playwright e2e (now stops,
+reads the summary and downloads the Markdown export). The live eval has not
+been run here (no API key in this environment).
+
 
 ### M7 — History, detail, settings ☐
 Tasks: history list (search, sort, filter, preview, delete), meeting detail
@@ -255,3 +280,4 @@ MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile compa
 | 2026-12-03 | PR #3 merged. M3 (local real-time transcription) implemented; Whisper base model downloaded with approval and verified live. |
 | 2026-12-03 | M3 CI formatting fix pushed. M4 (session lifecycle, live meeting UI) implemented and checked in the browser and Playwright. |
 | 2026-12-03 | PR #4 and #5 merged. M5 (incremental AI notes) implemented and checked in the browser with the demo provider. |
+| 2026-12-03 | PR #6 merged. M6 (post-meeting summary, consolidation, retry, exports) implemented and checked in the browser, including the no-key failure and retry. |
