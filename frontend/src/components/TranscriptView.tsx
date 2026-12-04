@@ -13,10 +13,12 @@ interface Props {
   segments: TranscriptSegment[]
   interims: Partial<Record<SourceName, Interim>>
   emptyHint: string
+  /** Segment to scroll to and highlight; a new object re-triggers the jump. */
+  highlight?: { id: number } | null
 }
 
 /** Transcript with live interim lines; follows new text unless the user scrolled up. */
-export function TranscriptView({ segments, interims, emptyHint }: Props) {
+export function TranscriptView({ segments, interims, emptyHint, highlight = null }: Props) {
   const scroller = useRef<HTMLDivElement>(null)
   const [following, setFollowing] = useState(true)
   const interimList = Object.entries(interims).sort(([, a], [, b]) => a.start_ms - b.start_ms)
@@ -25,6 +27,13 @@ export function TranscriptView({ segments, interims, emptyHint }: Props) {
     const el = scroller.current
     if (el && following) el.scrollTop = el.scrollHeight
   }, [segments, interims, following])
+
+  useEffect(() => {
+    if (!highlight) return
+    const line = scroller.current?.querySelector(`[data-segment-id="${highlight.id}"]`)
+    // Scrolling away from the bottom also stops auto-follow (via onScroll).
+    line?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+  }, [highlight])
 
   useEffect(() => {
     const el = scroller.current
@@ -49,7 +58,13 @@ export function TranscriptView({ segments, interims, emptyHint }: Props) {
         )}
         <ol className="space-y-2.5">
           {segments.map((s) => (
-            <li key={s.id} className="grid grid-cols-[3.5rem_1fr] gap-2 text-sm leading-relaxed">
+            <li
+              key={s.id}
+              data-segment-id={s.id}
+              className={`grid grid-cols-[3.5rem_1fr] gap-2 rounded text-sm leading-relaxed ${
+                highlight?.id === s.id ? 'bg-accent-soft ring-1 ring-accent/40' : ''
+              }`}
+            >
               <time className="pt-0.5 font-mono text-xs text-muted tabular-nums">
                 {formatClock(s.start_ms)}
               </time>

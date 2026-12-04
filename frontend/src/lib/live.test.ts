@@ -10,8 +10,9 @@ import {
   initialLive,
   mergeSegments,
   reduceLive,
+  withNotes,
 } from './live'
-import type { SessionSnapshot, TranscriptSegment } from './types'
+import type { NotesView, SessionSnapshot, TranscriptSegment } from './types'
 
 function snapshot(overrides: Partial<SessionSnapshot> = {}): SessionSnapshot {
   return {
@@ -227,5 +228,58 @@ describe('mergeSegments', () => {
     const merged = mergeSegments([seg(2, 200), seg(1, 100)], [seg(3, 150), seg(2, 200, 'new')])
     expect(merged.map((s) => s.id)).toEqual([1, 3, 2])
     expect(merged[2]?.text).toBe('new')
+  })
+})
+
+describe('notes', () => {
+  const notes = (revision: number, text = 'n'): NotesView => ({
+    meeting_id: 'm',
+    items: [
+      {
+        id: 1,
+        kind: 'decision',
+        text,
+        origin: 'ai',
+        status: null,
+        owner: null,
+        due_text: null,
+        resolution: null,
+        locked: false,
+        deleted: false,
+        evidence: [1],
+        revision: 1,
+      },
+    ],
+    rolling_summary: '',
+    revision,
+    status: { state: 'idle', message: null, last_run_at: null },
+    usage: {
+      calls: 0,
+      failed_calls: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      cache_read_tokens: 0,
+      last_call_input_tokens: 0,
+      last_call_output_tokens: 0,
+    },
+  })
+
+  it('applies live notes events and status', () => {
+    const state = apply([
+      {
+        type: 'notes.status',
+        seq: 1,
+        status: { state: 'running', message: null, last_run_at: null },
+      },
+      { type: 'notes.updated', seq: 2, notes: notes(3, 'live') },
+    ])
+    expect(state.notes?.items[0]?.text).toBe('live')
+    expect(state.notesStatus?.state).toBe('idle')
+  })
+
+  it('ignores an older REST view but accepts edits at the same revision', () => {
+    const state = apply([{ type: 'notes.updated', seq: 1, notes: notes(3, 'live') }])
+    expect(withNotes(state, notes(2, 'old')).notes?.items[0]?.text).toBe('live')
+    expect(withNotes(state, notes(3, 'edited')).notes?.items[0]?.text).toBe('edited')
   })
 })

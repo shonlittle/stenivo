@@ -5,8 +5,8 @@ import { join } from 'node:path'
 import { defineConfig } from '@playwright/test'
 
 const PORT = 8790
-// Fresh, throwaway data folder per run; synthetic audio and a fake
-// transcriber, so no microphones, models or network are involved.
+// Fresh, throwaway data folder per run; synthetic audio, a fake transcriber
+// and the demo notes provider, so no microphones, models or network are involved.
 const dataDir = mkdtempSync(join(tmpdir(), 'stenivo-e2e-'))
 
 export default defineConfig({
@@ -32,6 +32,7 @@ export default defineConfig({
       STENIVO_DATA_DIR: dataDir,
       STENIVO_AUDIO_BACKEND: 'synthetic',
       STENIVO_STT_PROVIDER: 'fake',
+      STENIVO_LLM_PROVIDER: 'fake',
       STENIVO_SECRET_STORE: 'memory',
       STENIVO_INTERIM_INTERVAL_SECONDS: '0.5',
     },

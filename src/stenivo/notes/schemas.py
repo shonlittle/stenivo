@@ -1,0 +1,52 @@
+"""The structured output the model returns for one incremental pass.
+
+Kept deliberately simple (strings, ints, enums, optionals) so it maps cleanly
+onto structured-output JSON schema. Everything here is *untrusted* until
+``notes.validate`` has checked it against the transcript window.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from stenivo.domain.enums import NoteKind
+
+ItemStatus = Literal["open", "done", "cancelled"]
+
+
+class NewItem(BaseModel):
+    kind: NoteKind
+    text: str = Field(description="One concise sentence, in the meeting's language.")
+    owner: str | None = Field(
+        default=None, description="Only if a person is explicitly named as owner. Else null."
+    )
+    due_text: str | None = Field(
+        default=None, description="Due date exactly as said, only if stated. Else null."
+    )
+    evidence: list[int] = Field(description="Segment ids (the N in [seg:N]) that support this.")
+
+
+class ItemUpdate(BaseModel):
+    id: str = Field(description="Existing item id, e.g. n12.")
+    text: str | None = None
+    owner: str | None = None
+    due_text: str | None = None
+    status: ItemStatus | None = None
+    evidence: list[int]
+
+
+class ItemResolution(BaseModel):
+    id: str = Field(description="Existing open question or risk id, e.g. n7.")
+    resolution: str
+    evidence: list[int]
+
+
+class NotesDelta(BaseModel):
+    rolling_summary: str = Field(
+        description="Updated summary of the whole meeting so far, at most 300 words."
+    )
+    add: list[NewItem] = Field(default_factory=list[NewItem])
+    update: list[ItemUpdate] = Field(default_factory=list[ItemUpdate])
+    resolve: list[ItemResolution] = Field(default_factory=list[ItemResolution])

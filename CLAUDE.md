@@ -47,6 +47,8 @@ keep `PLAN.md` progress current.
 - Tests never touch the real Keychain: use `MemorySecretStore` / the fixtures.
 - LLM calls: stable system prompt first (cache-friendly, no timestamps in it),
   record usage in `llm_calls`, map SDK errors to typed `ProviderError`s.
+- Third-party loggers that can carry content (SQL params, HTTP bodies) are
+  held at WARNING by `stenivo.log` unless content logging is on; don't lower them.
 - Model IDs come from settings; current IDs: `claude-opus-5-5` (default),
   `claude-sonnet-5-5`, `claude-haiku-5-5`. Never add date suffixes.
 - Keep it simple: no multi-agent frameworks, no premature optimisation.
@@ -61,7 +63,7 @@ uv run stenivo-audio-check --list            # input devices
 uv run stenivo-audio-check --mode virtual    # try capture: levels + utterance timings
 uv run stenivo-transcribe-check --prepare    # download Whisper once, then live transcription
 cd frontend && npm run e2e                   # Playwright: real backend, synthetic audio, installed Chrome
-STENIVO_AUDIO_BACKEND=synthetic STENIVO_STT_PROVIDER=fake scripts/dev.sh  # UI demo without mics
+STENIVO_AUDIO_BACKEND=synthetic STENIVO_STT_PROVIDER=fake STENIVO_LLM_PROVIDER=fake scripts/dev.sh  # demo: no mics, model or key
 uv run pytest             # unit + integration (no network)
 uv run pytest -m slow     # real local Whisper on fixtures
 uv run pytest -m live     # real external APIs — manual only, never in CI

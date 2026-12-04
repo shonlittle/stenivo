@@ -1,0 +1,123 @@
+"""Providers for tests and demos. No network.
+
+``ScriptedLLMProvider`` replays recorded outputs (or raises recorded errors)
+and keeps every request for assertions. ``DemoLLMProvider`` writes simple,
+evidence-linked notes from the transcript window so the UI can be shown
+without an API key (``STENIVO_LLM_PROVIDER=fake``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+
+from pydantic import BaseModel
+
+from stenivo.domain.enums import NoteKind
+from stenivo.llm.base import LLMResult, ProviderError, Usage
+from stenivo.notes.schemas import NewItem, NotesDelta
+
+Step = BaseModel | ProviderError | Callable[[str, str], BaseModel]
+
+
+@dataclass(frozen=True)
+class Request:
+    model: str
+    system: str
+    user: str
+    max_tokens: int
+
+
+class ScriptedLLMProvider:
+    name = "fake"
+    is_local = True
+
+    def __init__(self, steps: Sequence[Step] = (), *, latency_s: float = 0.0) -> None:
+        self._steps = list(steps)
+        self._latency = latency_s
+        self.requests: list[Request] = []
+
+    def push(self, *steps: Step) -> None:
+        self._steps.extend(steps)
+
+    async def parse[T: BaseModel](
+        self,
+        *,
+        model: str,
+        system: str,
+        user: str,
+        output_type: type[T],
+        max_tokens: int,
+    ) -> LLMResult[T]:
+        self.requests.append(Request(model, system, user, max_tokens))
+        if self._latency:
+            await asyncio.sleep(self._latency)
+        if not self._steps:
+            raise AssertionError("ScriptedLLMProvider ran out of scripted outputs")
+        step = self._steps.pop(0)
+        if isinstance(step, ProviderError):
+            raise step
+        output = step if isinstance(step, BaseModel) else step(system, user)
+        return LLMResult(
+            output=output_type.model_validate(output.model_dump()),
+            model=model,
+            usage=Usage(input_tokens=len(user) // 4, output_tokens=200, cache_read_tokens=900),
+            latency_ms=round(self._latency * 1000),
+        )
+
+
+_LINE = re.compile(r"^\[seg:(\d+) (\d\d:\d\d:\d\d) ([^\]]*)\] (.*)$", re.MULTILINE)
+
+
+_DEMO_KINDS = (
+    (NoteKind.DISCUSSION_POINT, "discussion point"),
+    (NoteKind.DECISION, "decision"),
+    (NoteKind.ACTION_ITEM, "action item"),
+    (NoteKind.OPEN_QUESTION, "open question"),
+    (NoteKind.RISK, "risk"),
+    (NoteKind.FOLLOW_UP, "follow-up"),
+)
+
+
+class DemoLLMProvider:
+    """One note per pass (rotating through kinds), citing the window. Clearly not real AI."""
+
+    name = "fake"
+    is_local = True
+
+    async def parse[T: BaseModel](
+        self,
+        *,
+        model: str,
+        system: str,
+        user: str,
+        output_type: type[T],
+        max_tokens: int,
+    ) -> LLMResult[T]:
+        lines = _LINE.findall(user)
+        if output_type is not NotesDelta or not lines:
+            raise ProviderError("The demo provider only writes incremental notes")
+        ids = [int(seg_id) for seg_id, *_ in lines]
+        first_time, last_time = lines[0][1], lines[-1][1]
+        speakers = sorted({speaker for _, _, speaker, _ in lines})
+        kind, label = _DEMO_KINDS[user.count('"id":"n') % len(_DEMO_KINDS)]
+        delta = NotesDelta(
+            rolling_summary=f"Demo notes: transcript up to {last_time} has been read.",
+            add=[
+                NewItem(
+                    kind=kind,
+                    text=f"Demo {label}: {len(lines)} lines from {', '.join(speakers)} "
+                    f"between {first_time} and {last_time}.",
+                    evidence=ids,
+                )
+            ],
+        )
+        await asyncio.sleep(0.2)
+        return LLMResult(
+            output=output_type.model_validate(delta.model_dump()),
+            model="demo",
+            usage=Usage(input_tokens=len(user) // 4, output_tokens=60),
+            latency_ms=200,
+        )

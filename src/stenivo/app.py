@@ -16,7 +16,15 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from stenivo import __version__
-from stenivo.api.routes import devices, meetings, session, system, templates, transcription
+from stenivo.api.routes import (
+    devices,
+    meetings,
+    notes,
+    session,
+    system,
+    templates,
+    transcription,
+)
 from stenivo.api.routes import settings as settings_routes
 from stenivo.api.security import ALLOWED_HOSTS, TokenAuthMiddleware
 from stenivo.audio.backend import AudioBackend
@@ -101,6 +109,7 @@ def create_app(
         devices.router,
         transcription.router,
         session.router,
+        notes.router,
     ):
         app.include_router(router)
     _install_error_handlers(app)

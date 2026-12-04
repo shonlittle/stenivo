@@ -7,14 +7,16 @@ import {
   initialLive,
   mergeSegments,
   reduceLive,
+  withNotes,
 } from '../lib/live'
-import { getTranscriptAfter, openMeetingSocket } from '../lib/meetings'
-import type { SessionSnapshot, TranscriptSegment } from '../lib/types'
+import { getNotes, getTranscriptAfter, openMeetingSocket } from '../lib/meetings'
+import type { NotesView, SessionSnapshot, TranscriptSegment } from '../lib/types'
 
 type Action =
   | { kind: 'event'; event: LiveEvent }
   | { kind: 'segments'; segments: TranscriptSegment[] }
   | { kind: 'snapshot'; snapshot: SessionSnapshot }
+  | { kind: 'notes'; notes: NotesView }
 
 function reducer(state: LiveState, action: Action): LiveState {
   const now = performance.now()
@@ -25,6 +27,8 @@ function reducer(state: LiveState, action: Action): LiveState {
       return { ...state, segments: mergeSegments(state.segments, action.segments) }
     case 'snapshot':
       return fromSnapshot(state, action.snapshot, now)
+    case 'notes':
+      return withNotes(state, action.notes)
   }
 }
 
@@ -54,8 +58,13 @@ export function useLiveMeeting(meetingId: string) {
 
     const resync = async () => {
       try {
-        const page = await getTranscriptAfter(meetingId, lastSegmentId.current)
-        if (!disposed) dispatch({ kind: 'segments', segments: page.items })
+        const [page, notes] = await Promise.all([
+          getTranscriptAfter(meetingId, lastSegmentId.current),
+          getNotes(meetingId),
+        ])
+        if (disposed) return
+        dispatch({ kind: 'segments', segments: page.items })
+        dispatch({ kind: 'notes', notes })
       } catch {
         // The socket will retry; the transcript catches up on the next hello.
       }
@@ -97,5 +106,9 @@ export function useLiveMeeting(meetingId: string) {
     [],
   )
 
-  return { state, connection, applySnapshot }
+  const reloadNotes = useCallback(async () => {
+    dispatch({ kind: 'notes', notes: await getNotes(meetingId) })
+  }, [meetingId])
+
+  return { state, connection, applySnapshot, reloadNotes }
 }

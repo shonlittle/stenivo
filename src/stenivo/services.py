@@ -8,11 +8,16 @@ from dataclasses import dataclass
 from stenivo.audio.backend import AudioBackend, SoundDeviceBackend
 from stenivo.config import Settings
 from stenivo.domain.user_settings import UserSettings
+from stenivo.llm.anthropic_provider import AnthropicProvider
+from stenivo.llm.base import LLMProvider
+from stenivo.llm.fake import DemoLLMProvider
+from stenivo.notes.service import NotesService
 from stenivo.secrets import Credentials, KeychainSecretStore, MemorySecretStore, SecretStore
 from stenivo.session.controller import SessionController, SourceFactory
 from stenivo.session.hub import EventHub
 from stenivo.storage.db import Database
 from stenivo.storage.meetings import MeetingRepository
+from stenivo.storage.notes import LlmCallRepository, NotesRepository
 from stenivo.storage.retention import RetentionService
 from stenivo.storage.sessions import SessionStore
 from stenivo.storage.settings_store import SettingsStore
@@ -32,6 +37,8 @@ class Overrides:
     source_factory: SourceFactory | None = None
     transcriber_factory: Callable[[UserSettings], Transcriber] | None = None
     transcription_config: TranscriptionConfig | None = None
+    llm_factory: Callable[[UserSettings], LLMProvider] | None = None
+    notes_poll_seconds: float | None = None
 
 
 @dataclass(frozen=True)
@@ -47,6 +54,8 @@ class Services:
     whisper: WhisperModelManager
     hub: EventHub
     session_store: SessionStore
+    notes_repo: NotesRepository
+    notes: NotesService
     sessions: SessionController
     recovered: tuple[str, ...]  # meetings found interrupted at startup
 
@@ -75,6 +84,23 @@ class Services:
         transcripts = TranscriptRepository(db)
         whisper = WhisperModelManager(env.data_dir / "models", env.whisper_model)
         hub = EventHub()
+        credentials = Credentials(secret_store, env)
+        anthropic = AnthropicProvider(lambda: credentials.api_key("anthropic"))
+        demo = DemoLLMProvider()
+
+        def llm_for(user: UserSettings) -> LLMProvider:
+            return demo if user.llm_provider == "fake" else anthropic
+
+        notes_repo = NotesRepository(db)
+        notes = NotesService(
+            repo=notes_repo,
+            ledger=LlmCallRepository(db),
+            settings=settings,
+            templates=templates,
+            hub=hub,
+            provider_factory=o.llm_factory or llm_for,
+            poll_seconds=o.notes_poll_seconds or 1.0,
+        )
         sessions = SessionController(
             env=env,
             store=session_store,
@@ -87,23 +113,27 @@ class Services:
             source_factory=o.source_factory,
             transcriber_factory=o.transcriber_factory,
             transcription_config=o.transcription_config,
+            notes=notes,
         )
         return cls(
             db=db,
             meetings=meetings,
             templates=templates,
             settings=settings,
-            credentials=Credentials(secret_store, env),
+            credentials=credentials,
             retention=RetentionService(db, env.data_dir, settings, meetings),
             audio_backend=audio_backend,
             transcripts=transcripts,
             whisper=whisper,
             hub=hub,
             session_store=session_store,
+            notes_repo=notes_repo,
+            notes=notes,
             sessions=sessions,
             recovered=tuple(recovered),
         )
 
     async def stop(self) -> None:
         await self.sessions.shutdown()
+        await self.notes.shutdown()
         await self.db.close()

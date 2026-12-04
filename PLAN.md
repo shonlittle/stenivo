@@ -4,8 +4,8 @@
 >
 > **Current state:** Architecture approved 2026-12-03 with all recommended
 > options (D1–D5, D7–D9). D6 (cloud STT vendor) is still open and only blocks M3b.
-> M0–M2 merged (PRs #1–#3); M3 in PR #4. M4 complete on branch
-> `m4-live-session` (stacked on M3, not yet committed); M3b waits for D6; M5 next.
+> M0–M4 merged (PRs #1–#5). M5 complete on branch `m5-ai-notes`; M3b waits
+> for D6; M6 next.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -157,7 +157,7 @@ resets on every `hello`). Tests: 237 backend (+2 slow), 39 frontend, 1 Playwrigh
 live screen until M7; "finish" completes directly until M6 adds post-meeting
 processing.
 
-### M5 — Incremental AI notes ☐ (M5a can start after M1)
+### M5 — Incremental AI notes ☑
 Tasks: `LLMProvider` + Anthropic implementation (`messages.parse`, Pydantic
 `output_format`, prompt caching, typed error mapping, retries), `NotesDelta`
 schemas & validators, General template definition, scheduler (time + word
@@ -172,6 +172,28 @@ Tests: schema validation, merge/dedupe (unit + hypothesis property tests),
 "no invented owner/due" validator, scheduler coalescing (fake clock), provider
 failure/retry with a fake, golden-transcript tests with recorded fake outputs.
 Optional `live` marked eval suite against the real API (manual run only).
+Delivered: `llm/` (`LLMProvider` Protocol, typed `ProviderError`s,
+`AnthropicProvider` with `messages.parse` + Pydantic output, cached system
+prompt, SDK retries, refusal/truncation handling; `ScriptedLLMProvider` for
+tests, `DemoLLMProvider` for `STENIVO_LLM_PROVIDER=fake`), `notes/` (delta
+schema, cache-stable prompts with delimited and escaped data blocks, a
+validator that drops unsupported items and strips owners/due dates not said in
+the cited speech, deterministic merge/dedupe with rapidfuzz, locks and
+tombstones, fake-clock scheduler with coalescing, single flight, a 3× max
+wait for short meetings and exponential backoff), `NotesService` (window of
+≤ 2,500 new words per call, so cost stays bounded; flush on stop/finish;
+resumes after an interruption), `NotesRepository` (one transaction per pass,
+revision snapshots, rolling summary + last processed segment), `llm_calls`
+ledger, notes REST (`GET`, `refresh`, user add/edit/delete) and
+`notes.updated`/`notes.status` events. UI: AI notes panel (default side tab)
+with sections, summary so far, evidence chips that scroll to and highlight the
+transcript line, inline edit, done checkbox, delete, non-blocking failure
+banner and token-use footer. Found while verifying: a log field name that
+crashed passes when INFO logging was on, and that SQL parameters and SDK
+request bodies would reach logs at DEBUG; library loggers are now held at
+WARNING unless content logging is on. Tests: 283 backend (+2 slow, +1 live
+eval), 48 frontend, 1 Playwright e2e (now includes AI notes). The live eval
+has not been run here (no API key in this environment).
 
 ### M6 — Post-meeting processing & export ☐
 Tasks: stop → drain audio → finalise transcription → final summary
@@ -232,3 +254,4 @@ MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile compa
 | 2026-12-03 | PR #1 and #2 merged; `main` protected. M2 (audio capture engine) implemented and checked on real devices. |
 | 2026-12-03 | PR #3 merged. M3 (local real-time transcription) implemented; Whisper base model downloaded with approval and verified live. |
 | 2026-12-03 | M3 CI formatting fix pushed. M4 (session lifecycle, live meeting UI) implemented and checked in the browser and Playwright. |
+| 2026-12-03 | PR #4 and #5 merged. M5 (incremental AI notes) implemented and checked in the browser with the demo provider. |

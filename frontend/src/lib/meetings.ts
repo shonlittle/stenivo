@@ -4,6 +4,10 @@ import type {
   MeetingCreate,
   MeetingDetail,
   ModelStatus,
+  NoteItem,
+  NotePatch,
+  NotesStatus,
+  NotesView,
   SessionAction,
   SessionSnapshot,
   StartRequest,
@@ -52,6 +56,20 @@ export const getDevices = (refresh = false) =>
 export const getModelStatus = () => apiFetch<ModelStatus>('/transcription')
 
 export const prepareModel = () => apiFetch<ModelStatus>('/transcription/prepare', json({}))
+
+export const getNotes = (id: string) => apiFetch<NotesView>(`/meetings/${id}/notes`)
+
+export const refreshNotes = (id: string) =>
+  apiFetch<NotesStatus>(`/meetings/${id}/notes/refresh`, json({}))
+
+export const patchNote = (id: string, noteId: number, patch: NotePatch) =>
+  apiFetch<NoteItem>(`/meetings/${id}/notes/${noteId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  })
+
+export const deleteNote = (id: string, noteId: number) =>
+  apiFetch<undefined>(`/meetings/${id}/notes/${noteId}`, { method: 'DELETE' })
 
 /** WebSocket for a meeting's live events; the token travels as a subprotocol. */
 export function openMeetingSocket(id: string): WebSocket {

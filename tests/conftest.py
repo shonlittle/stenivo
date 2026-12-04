@@ -16,11 +16,25 @@ TEST_TOKEN = "test-session-token-0123456789"
 
 
 @pytest.fixture(autouse=True)
-def _isolated_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep the developer's shell and .env out of tests."""
+def _isolated_env(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the developer's shell and .env out of tests (live tests keep the API key)."""
+    live = request.node.get_closest_marker("live") is not None
     for key in list(os.environ):
-        if key.startswith("STENIVO_") or key == "ANTHROPIC_API_KEY":
+        if key.startswith("STENIVO_") or (key == "ANTHROPIC_API_KEY" and not live):
             monkeypatch.delenv(key)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_llm(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Outside ``-m live`` no test may reach the Anthropic API, whatever the shell has."""
+    if request.node.get_closest_marker("live") is not None:
+        return
+    import anthropic
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("Tests must use a fake LLM provider (or the live marker)")
+
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", refuse)
 
 
 @pytest.fixture
