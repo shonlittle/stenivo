@@ -16,6 +16,7 @@ dependencies = [
     "platformdirs>=4.14.9",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
+    "pywebview>=5",
     "rapidfuzz>=3.14.7",
     "sounddevice>=0.5.6",
     "soundfile>=0.14.0",
@@ -28,6 +29,8 @@ dependencies = [
 stenivo = "stenivo.main:run"
 stenivo-audio-check = "stenivo.tools.audio_check:main"
 stenivo-transcribe-check = "stenivo.tools.transcribe_check:main"
+stenivo-soak = "stenivo.tools.soak:main"
+stenivo-app = "stenivo.desktop:run"
 
 [build-system]
 requires = ["hatchling"]

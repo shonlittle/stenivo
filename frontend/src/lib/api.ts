@@ -40,7 +40,10 @@ export async function apiResponse(path: string, init: RequestInit = {}): Promise
   try {
     response = await fetch(`/api${path}`, { ...init, headers })
   } catch {
-    throw new ApiError(0, 'Cannot reach the Stenivo backend. Is it running?')
+    throw new ApiError(
+      0,
+      "Can't reach Stenivo. If you closed its window or the Terminal running it, start it again.",
+    )
   }
 
   if (!response.ok) {

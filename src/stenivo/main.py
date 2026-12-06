@@ -15,7 +15,7 @@ from stenivo.log import configure_logging
 logger = logging.getLogger(__name__)
 
 
-def _bootstrap() -> Settings:
+def bootstrap() -> Settings:
     settings = Settings()
     ensure_data_dirs(settings)
     configure_logging(
@@ -29,7 +29,7 @@ def _bootstrap() -> Settings:
 
 def reload_app_factory() -> FastAPI:
     """Used by ``--reload``: the reloader's worker process starts here."""
-    return create_app(_bootstrap())
+    return create_app(bootstrap())
 
 
 def run(argv: list[str] | None = None) -> None:
@@ -37,7 +37,7 @@ def run(argv: list[str] | None = None) -> None:
     parser.add_argument("--reload", action="store_true", help="auto-reload on code changes (dev)")
     args = parser.parse_args(argv)
 
-    settings = _bootstrap()
+    settings = bootstrap()
     logger.info("Listening on http://%s:%d", settings.host, settings.port)
 
     if args.reload:

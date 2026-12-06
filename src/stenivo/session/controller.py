@@ -60,6 +60,7 @@ from stenivo.llm.base import ProviderError
 from stenivo.notes.finalize import Finalizer
 from stenivo.notes.service import NotesService
 from stenivo.session.hub import EventHub
+from stenivo.session.power import KeepAwake, NoKeepAwake, SleepDetector
 from stenivo.storage.errors import ConflictError
 from stenivo.storage.sessions import SessionStore
 from stenivo.storage.settings_store import SettingsStore
@@ -77,6 +78,14 @@ from stenivo.transcription.whisper import WhisperModelManager, WhisperTranscribe
 logger = logging.getLogger(__name__)
 
 HEARTBEAT_SECONDS = 5.0
+SLEEP_NOTICE_SECONDS = 120.0
+_CANNOT_START = {
+    MeetingStatus.RECORDING: "This meeting is already recording.",
+    MeetingStatus.PAUSED: "This meeting is paused. Resume it instead.",
+    MeetingStatus.FINALIZING: "This meeting has ended and its summary is being written.",
+    MeetingStatus.COMPLETED: "This meeting has ended. Start a new meeting to record again.",
+    MeetingStatus.NEEDS_ATTENTION: "This meeting has ended. Use Retry summary to finish it.",
+}
 FINALIZE_FAILED = "The summary couldn't be written. Your transcript and notes are saved."
 
 
@@ -110,6 +119,8 @@ class _Active:
     paused_since: float | None = None
     paused_ms: int = 0
     heartbeat: asyncio.Task[None] | None = None
+    sleep: SleepDetector = field(default_factory=SleepDetector)
+    slept_notice_at: float | None = None  # monotonic time the sleep notice went up
 
 
 class SessionController:
@@ -129,6 +140,7 @@ class SessionController:
         transcription_config: TranscriptionConfig | None = None,
         notes: NotesService | None = None,
         finalizer: Finalizer | None = None,
+        keep_awake: KeepAwake | None = None,
     ) -> None:
         self._env = env
         self._store = store
@@ -143,6 +155,7 @@ class SessionController:
         self._transcription_config = transcription_config
         self._notes = notes
         self._finalizer = finalizer
+        self._keep_awake: KeepAwake = keep_awake or NoKeepAwake()
         self._active: _Active | None = None
         self._lock = asyncio.Lock()
         self._finalizing: dict[str, asyncio.Task[None]] = {}
@@ -205,7 +218,7 @@ class SessionController:
                 raise SessionError("Another meeting is already recording. Stop it first.")
             status, mode_value, duration_ms = await self._store.status(meeting_id)
             if status not in (MeetingStatus.DRAFT, MeetingStatus.INTERRUPTED):
-                raise SessionError(f"Cannot start recording a meeting that is {status.value}")
+                raise SessionError(_CANNOT_START.get(status, "This meeting can't be recorded now."))
             mode = RecordingMode(mode_value)
             user = (await self._settings.get()).values
 
@@ -280,6 +293,7 @@ class SessionController:
                 await self._store.close_span(span_id, datetime.now(UTC), 0)
                 await self._store.revert_start(meeting_id, status)
                 raise SessionError(str(exc)) from exc
+            self._keep_awake.hold()
             active.heartbeat = asyncio.create_task(self._heartbeat(active))
             if self._notes is not None:
                 await self._notes.start(meeting_id)
@@ -292,6 +306,7 @@ class SessionController:
             await self._store.transition(meeting_id, "pause")
             active.engine.pause()
             active.paused_since = time.monotonic()
+            self._keep_awake.release()  # paused: the Mac may sleep
             await self._store.save_duration(meeting_id, active.engine.clock.ms())
             return await self._publish_state(meeting_id)
 
@@ -300,6 +315,7 @@ class SessionController:
             active = self._require_active(meeting_id)
             await self._store.transition(meeting_id, "resume")
             active.engine.resume()
+            self._keep_awake.hold()
             if active.paused_since is not None:
                 active.paused_ms += round((time.monotonic() - active.paused_since) * 1000)
                 active.paused_since = None
@@ -443,6 +459,7 @@ class SessionController:
                 )
         finally:
             self._active = None
+            self._keep_awake.release()
 
     async def _stop_notes(self, meeting_id: str, *, flush: bool) -> None:
         """Notes are best effort: their failure never blocks saving the meeting."""
@@ -481,6 +498,9 @@ class SessionController:
 
     def _default_source(self, kind: AudioSource, device_name: str) -> Source:
         if self._env.audio_backend == "synthetic":
+            clips = self._env.synthetic_audio_dir
+            if clips is not None and (clips / f"{kind.value}.wav").exists():
+                return SyntheticSource.looping(kind, clips / f"{kind.value}.wav")
             offset = 0.0 if kind is AudioSource.SYSTEM else 1.6
             return SyntheticSource(kind, offset_seconds=offset)
         return DeviceSource(self._backend, kind, device_name)
@@ -497,16 +517,48 @@ class SessionController:
             raise SessionError(
                 "The speech model is not downloaded yet. Download it before recording."
             )
-        return WhisperTranscriber(self._whisper)
+        return WhisperTranscriber(self._whisper, beam_size=self._env.whisper_beam_size)
 
     async def _heartbeat(self, active: _Active) -> None:
-        """Keep the saved duration fresh so a crash loses at most a few seconds."""
+        """Keep the saved duration fresh (a crash loses seconds at most); notice sleep."""
         while True:
             await asyncio.sleep(HEARTBEAT_SECONDS)
             try:
+                self._check_sleep(active)
                 await self._store.save_duration(active.meeting_id, active.engine.clock.ms())
             except Exception:
                 logger.exception("Heartbeat failed")
+
+    def _check_sleep(self, active: _Active) -> None:
+        """Tell the user the Mac slept; the notice clears itself after a while."""
+        source = next(iter(active.sources), None)
+        if source is None:
+            return
+        now = time.monotonic()
+        slept = active.sleep.check()
+        if slept is not None:
+            logger.info(
+                "Mac slept during recording",
+                extra={"meeting_id": active.meeting_id, "seconds": round(slept)},
+            )
+            if active.paused_since is None:
+                minutes = max(1, round(slept / 60))
+                active.slept_notice_at = now
+                self._on_audio_event(
+                    active.meeting_id,
+                    WarningEvent(
+                        source,
+                        "slept",
+                        f"Your Mac was asleep for about {minutes} min, so nothing was "
+                        "recorded then. Recording has continued since it woke up.",
+                    ),
+                )
+        elif (
+            active.slept_notice_at is not None
+            and now - active.slept_notice_at >= SLEEP_NOTICE_SECONDS
+        ):
+            active.slept_notice_at = None
+            self._on_audio_event(active.meeting_id, WarningEvent(source, "slept", "", active=False))
 
     async def _publish_state(self, meeting_id: str) -> SessionSnapshot:
         snapshot = await self.snapshot(meeting_id)

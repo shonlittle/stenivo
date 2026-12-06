@@ -56,6 +56,7 @@ def settings(tmp_path: Path, frontend_dist: Path) -> Settings:
         frontend_dist=frontend_dist,
         session_token=TEST_TOKEN,  # pyright: ignore[reportArgumentType]
         secret_store="memory",
+        prevent_sleep=False,  # don't change the developer's power settings
     )
 
 

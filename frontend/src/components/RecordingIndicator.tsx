@@ -7,7 +7,7 @@ import { getActiveSession } from '../lib/meetings'
 const BASE_TITLE = 'Stenivo'
 
 /** App-wide, always-visible recording indicator (and window title). */
-export function RecordingIndicator() {
+export function RecordingIndicator({ compact = false }: { compact?: boolean }) {
   const { data } = useQuery({
     queryKey: ['active-session'],
     queryFn: getActiveSession,
@@ -23,10 +23,16 @@ export function RecordingIndicator() {
   return (
     <Link
       to={`/meetings/${meetingId}/live`}
-      className="mx-2 mb-2 flex items-center gap-2 rounded-md bg-recording px-3 py-2 text-sm font-medium text-white"
+      title={compact ? 'Recording — open meeting' : undefined}
+      className={`mx-2 mb-2 flex items-center gap-2 rounded-md bg-recording py-2 text-sm font-medium text-on-recording ${
+        compact ? 'justify-center px-0' : 'px-3'
+      }`}
     >
-      <span aria-hidden className="size-2 animate-pulse rounded-full bg-white" />
-      Recording — open meeting
+      <span
+        aria-hidden
+        className="size-2 animate-pulse rounded-full bg-on-recording motion-reduce:animate-none"
+      />
+      <span className={compact ? 'sr-only' : undefined}>Recording — open meeting</span>
     </Link>
   )
 }

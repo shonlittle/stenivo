@@ -22,8 +22,8 @@ const CLAUDE_MODELS: [string, string][] = [
 
 const WHISPER_MODELS: [UserSettings['whisper_model'], string][] = [
   ['tiny', 'Tiny — fastest, about 75 MB'],
-  ['base', 'Base — recommended, about 140 MB'],
-  ['small', 'Small — more accurate, about 460 MB'],
+  ['base', 'Base — faster, less accurate, about 140 MB'],
+  ['small', 'Small — recommended, about 460 MB'],
   ['medium', 'Medium — slow on older Macs, about 1.5 GB'],
   ['large-v3', 'Large v3 — most accurate, about 3 GB'],
 ]

@@ -13,8 +13,12 @@
   --color-accent: #3b5bdb;
   --color-accent-soft: #e7ecfd;
   --color-recording: #e03131;
-  --color-success: #2b8a3e;
+  --color-success: #2b7a3b;
   --color-warning: #b7791f;
+  /* Text on accent / recording backgrounds (WCAG AA ≥ 4.5:1 in both themes). */
+  --color-on-accent: #ffffff;
+  --color-on-recording: #ffffff;
+  --color-focus: #3b5bdb;
 }
 
 .dark {
@@ -28,6 +32,9 @@
   --color-recording: #ff6b6b;
   --color-success: #69db7c;
   --color-warning: #f2c14e;
+  --color-on-accent: #111318;
+  --color-on-recording: #111318;
+  --color-focus: #9fb0ff;
 }
 
 @theme inline {
@@ -41,6 +48,8 @@
   --color-recording: var(--color-recording);
   --color-success: var(--color-success);
   --color-warning: var(--color-warning);
+  --color-on-accent: var(--color-on-accent);
+  --color-on-recording: var(--color-on-recording);
   --font-sans:
     ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue',
     sans-serif;
@@ -59,4 +68,19 @@ body {
   font-family: var(--font-sans);
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Keyboard focus is always visible (mouse clicks don't show it). */
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
 }

@@ -47,9 +47,18 @@ class Transcriber(Protocol):
     is_local: bool
 
     def transcribe(
-        self, samples: Samples, *, language: str, prompt: str | None = None
+        self,
+        samples: Samples,
+        *,
+        language: str,
+        prompt: str | None = None,
+        interim: bool = False,
     ) -> TranscriptionResult:
-        """Blocking; the service calls it on a worker thread, one call at a time."""
+        """Blocking; the service calls it on a worker thread, one call at a time.
+
+        ``interim`` marks a live line that will be replaced by a final one, so
+        a provider may trade accuracy for speed there.
+        """
         ...
 
 

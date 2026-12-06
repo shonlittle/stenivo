@@ -34,7 +34,7 @@ test('record, pause, resume and stop a meeting; transcript survives a reload', a
   await expect(page.getByText(/1 AI call/)).toBeVisible()
 
   await page.getByRole('tab', { name: 'My notes' }).click()
-  await page.getByLabel('My notes').fill('Decide on the launch date')
+  await page.getByRole('textbox', { name: 'My notes' }).fill('Decide on the launch date')
 
   await page.getByRole('button', { name: 'Pause' }).click()
   await expect(page.getByText('Paused', { exact: true })).toBeVisible()
@@ -78,7 +78,9 @@ test('record, pause, resume and stop a meeting; transcript survives a reload', a
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()
   await expect(aiNotes.getByTestId('note').first()).toContainText('Demo ')
   await page.getByRole('tab', { name: 'My notes' }).click()
-  await expect(page.getByLabel('My notes')).toHaveValue('Decide on the launch date')
+  await expect(page.getByRole('textbox', { name: 'My notes' })).toHaveValue(
+    'Decide on the launch date',
+  )
   await page.getByRole('tab', { name: 'Transcript' }).click()
   await expect(transcript.locator('li').first()).toBeVisible()
 })
@@ -105,6 +107,15 @@ test('find a meeting in history, name its speakers, export and delete it', async
   await expect(page.getByRole('link', { name: 'E2E planning' })).toHaveCount(0)
   await row.click()
   await expect(page).toHaveURL(/\/meetings\/[\w-]+$/)
+
+  // Tabs follow the WAI-ARIA pattern: arrow keys move between them.
+  await page.getByRole('tab', { name: 'AI notes' }).focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(page.getByRole('tab', { name: 'Transcript' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  )
+  await expect(page.getByRole('tab', { name: 'Transcript' })).toBeFocused()
 
   // Say a speaker is Dana: the transcript and exports use the name.
   await page.getByRole('tab', { name: 'People' }).click()

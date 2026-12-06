@@ -19,7 +19,7 @@ export function SessionControls({ status, allowed, busy, onAction }: Props) {
       {allowed.includes('start') && (
         <button
           type="button"
-          className={`${base} bg-recording text-white`}
+          className={`${base} bg-recording text-on-recording`}
           disabled={!can('start')}
           onClick={() => onAction('start')}
         >
@@ -74,8 +74,11 @@ export function SessionControls({ status, allowed, busy, onAction }: Props) {
 export function RecordingBadge({ status }: { status: MeetingStatus }) {
   if (status === 'recording') {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-recording px-2 py-0.5 text-xs font-semibold tracking-wide text-white">
-        <span aria-hidden className="size-1.5 animate-pulse rounded-full bg-white" />
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-recording px-2 py-0.5 text-xs font-semibold tracking-wide text-on-recording">
+        <span
+          aria-hidden
+          className="size-1.5 animate-pulse rounded-full bg-on-recording motion-reduce:animate-none"
+        />
         REC
       </span>
     )

@@ -4,8 +4,8 @@
 >
 > **Current state:** Architecture approved 2026-12-03 with all recommended
 > options (D1–D5, D7–D9). D6 (cloud STT vendor) is still open and only blocks M3b.
-> M0–M6 merged (PRs #1–#7). M7 complete on branch `m7-history-settings`; M3b
-> waits for D6; M8 next.
+> M0–M7 merged (PRs #1–#8). M8 implemented on branch `m8-hardening`; its
+> clean-account README walkthrough needs the user. M3b waits for D6.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -261,13 +261,33 @@ the coming-soon list. Saving `null` resets a setting to its default, so audio
 retention offers periods up to 10 years rather than "forever". Tests: 329
 backend (+2 slow, +1 live eval), 67 frontend, 2 Playwright e2e.
 
-### M8 — Hardening & packaging ☐
+### M8 — Hardening & packaging ◐
 Tasks: 3-hour soak test (memory, CPU, latency), sleep/wake handling,
 collapse the sidebar on narrow windows (beside a video call it takes ~40 %),
 error-copy review, accessibility pass, pywebview shell (always-on-top toggle,
 recording indicator in title), Info.plist usage strings, docs refresh.
 Acceptance: soak test within budgets (documented); app launches from one
 command or bundle; README walkthrough verified on a clean user account.
+Delivered: `stenivo-soak` (real server process, looped text-to-speech audio
+for Whisper, memory/CPU/latency sampling, budgets in `docs/soak-test.md`);
+its first runs showed interim lines keeping Whisper busy on every core
+(343 % CPU, final lines delayed), so interims are now capped at 25 % of the
+transcription worker (152 %, p95 5.2 s on a 2-minute run) and
+`STENIVO_WHISPER_THREADS` is available. 3-hour run (local Whisper, continuous speech): all budgets met — memory +3 MB after warm-up, CPU 151 %, p95 5.8 s, no latency drift, 0 errors; see `docs/soak-test.md`. After testing with a real conversation, the default became Whisper `small` with beam search (5) for final lines, run on the Apple GPU (`STENIVO_WHISPER_DEVICE`, CPU fallback); per-call token caps and no temperature retries for live lines removed 10–40 s stalls from repetition loops. 3-hour run on the new defaults: CPU 24 %, p95 1.6 s, memory flat, 0 errors.
+Sleep/wake: `caffeinate -i` while recording (released while paused), sleep
+detected from a wall-vs-monotonic clock jump → a self-clearing notice;
+devices recover through the existing device-loss path. Desktop: `stenivo-app`
+(server thread + pywebview window, keep-on-top pin, title mirrors ● REC,
+confirm before quitting while recording, downloads allowed, `--smoke-test`),
+`scripts/build-macos-app.sh` → ad-hoc-signed `dist/Stenivo.app` with
+`packaging/macos/Info.plist` (microphone and audio-capture usage strings).
+UI: sidebar folds to an icon rail under 960 px (toggle either way), skip
+link, visible keyboard focus, WAI-ARIA tabs with arrow keys, reduced motion,
+AA contrast for text on accent/recording buttons in both themes (new
+`on-accent`/`on-recording` tokens; dark mode was ~2.8:1). Error copy: device,
+Keychain, deleted-meeting and can't-start messages now say what to do.
+Not done here: the README walkthrough on a clean macOS account and the
+microphone prompt of the bundle (both need the user).
 
 ## 4. Phase 1.5 (after Phase 1 sign-off)
 - Swift Core Audio process-tap helper (`native/`), `TapHelperSource`, removes BlackHole requirement.
@@ -301,3 +321,5 @@ MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile compa
 | 2026-12-03 | PR #4 and #5 merged. M5 (incremental AI notes) implemented and checked in the browser with the demo provider. |
 | 2026-12-03 | PR #6 merged. M6 (post-meeting summary, consolidation, retry, exports) implemented and checked in the browser, including the no-key failure and retry. |
 | 2026-12-04 | PR #7 merged. M7 (history, meeting detail, people and speakers, settings, retention, templates) implemented and checked in the browser and Playwright. |
+| 2026-12-04 | PR #8 merged. M8 (soak test, interim CPU cap, sleep/wake, desktop window and app bundle, accessibility, error copy) implemented; 3-hour soak run. |
+| 2026-12-05 | M8: after a real-conversation test, Whisper `small` + beam search on the Apple GPU became the default; repetition-loop stalls fixed; 3-hour soak passed (CPU 24 %, p95 1.6 s). |

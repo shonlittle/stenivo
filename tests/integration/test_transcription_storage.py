@@ -59,7 +59,7 @@ async def test_transcription_api_reports_and_prepares(
     status = (await client.get("/api/transcription", headers=auth)).json()
     assert status["state"] == "missing"
     assert status["is_local"] is True
-    assert status["model"] == "base"
+    assert status["model"] == "small"
 
     prepared: list[str] = []
     monkeypatch.setattr(WhisperModelManager, "prepare", lambda self: prepared.append("x"))

@@ -266,8 +266,8 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
       <div className="min-h-0 flex-1">
         {review ? (
           <div className="flex h-full flex-col">
-            <Tabs tabs={REVIEW_TABS} tab={tab} onChange={setTab} />
-            <div className="mx-auto min-h-0 w-full max-w-4xl flex-1">
+            <Tabs id="review" tabs={REVIEW_TABS} tab={tab} onChange={setTab} />
+            <div {...panelProps('review', tab)} className="mx-auto min-h-0 w-full max-w-4xl flex-1">
               {
                 {
                   ai: aiNotes,
@@ -283,8 +283,8 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
           </div>
         ) : narrow ? (
           <div className="flex h-full flex-col">
-            <Tabs tabs={['transcript', 'ai', 'notes']} tab={tab} onChange={setTab} />
-            <div className="min-h-0 flex-1">
+            <Tabs id="narrow" tabs={['transcript', 'ai', 'notes']} tab={tab} onChange={setTab} />
+            <div {...panelProps('narrow', tab)} className="min-h-0 flex-1">
               {tab === 'transcript' ? transcript : tab === 'ai' ? aiNotes : notes}
             </div>
           </div>
@@ -297,11 +297,17 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
             <Panel defaultSize="42" minSize="25">
               <div className="flex h-full flex-col">
                 <Tabs
+                  id="side"
                   tabs={['ai', 'notes']}
                   tab={tab === 'notes' ? 'notes' : 'ai'}
                   onChange={setTab}
                 />
-                <div className="min-h-0 flex-1">{tab === 'notes' ? notes : aiNotes}</div>
+                <div
+                  {...panelProps('side', tab === 'notes' ? 'notes' : 'ai')}
+                  className="min-h-0 flex-1"
+                >
+                  {tab === 'notes' ? notes : aiNotes}
+                </div>
               </div>
             </Panel>
           </Group>
@@ -333,25 +339,50 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
   )
 }
 
+function panelProps(id: string, tab: TabKey) {
+  return { role: 'tabpanel', id: `${id}-panel`, 'aria-labelledby': `${id}-tab-${tab}` }
+}
+
+/** WAI-ARIA tabs: one tab stop, arrow keys / Home / End move between tabs. */
 function Tabs({
+  id,
   tabs,
   tab,
   onChange,
 }: {
+  id: string
   tabs: TabKey[]
   tab: TabKey
   onChange: (t: TabKey) => void
 }) {
+  const move = (e: React.KeyboardEvent, index: number) => {
+    const next = {
+      ArrowRight: (index + 1) % tabs.length,
+      ArrowLeft: (index - 1 + tabs.length) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+    }[e.key]
+    if (next === undefined) return
+    e.preventDefault()
+    const key = tabs[next]
+    if (!key) return
+    onChange(key)
+    document.getElementById(`${id}-tab-${key}`)?.focus()
+  }
   return (
-    <div role="tablist" className="flex gap-1 border-b border-border px-3">
-      {tabs.map((key) => (
+    <div role="tablist" className="flex gap-1 overflow-x-auto border-b border-border px-3">
+      {tabs.map((key, index) => (
         <button
           key={key}
+          id={`${id}-tab-${key}`}
           type="button"
           role="tab"
           aria-selected={tab === key}
+          aria-controls={`${id}-panel`}
+          tabIndex={tab === key ? 0 : -1}
           onClick={() => onChange(key)}
-          className={`border-b-2 px-2 py-2 text-sm ${
+          onKeyDown={(e) => move(e, index)}
+          className={`shrink-0 border-b-2 px-2 py-2 text-sm ${
             tab === key ? 'border-accent font-medium text-text' : 'border-transparent text-muted'
           }`}
         >

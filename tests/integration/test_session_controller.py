@@ -154,7 +154,7 @@ async def test_invalid_commands(svc: Services) -> None:
         await svc.sessions.pause(meeting_id)
     await svc.sessions.stop(meeting_id)
     await svc.sessions.wait_finalized(meeting_id)
-    with pytest.raises(SessionError, match="completed"):
+    with pytest.raises(SessionError, match="has ended"):
         await svc.sessions.start(meeting_id, StartRequest())
 
 
@@ -175,7 +175,7 @@ async def test_missing_device_selection_is_explained(make_services: Callable[...
     svc = await make_services(audio_backend=FakeBackend(devices=[]))
     try:
         meeting_id = await new_meeting(svc)
-        with pytest.raises(SessionError, match="Choose a device"):
+        with pytest.raises(SessionError, match="system-audio device before recording"):
             await svc.sessions.start(meeting_id, StartRequest())
     finally:
         await svc.stop()
@@ -304,4 +304,59 @@ async def test_snapshot_reports_active_sources(svc: Services) -> None:
             break
         await asyncio.sleep(0.05)
     assert await states() == {"active"}
+    await svc.sessions.stop(meeting_id)
+
+
+class RecordingKeepAwake:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def hold(self) -> None:
+        self.calls.append("hold")
+
+    def release(self) -> None:
+        self.calls.append("release")
+
+
+async def test_keeps_the_mac_awake_only_while_recording(
+    make_services: Callable[..., Any],
+) -> None:
+    awake = RecordingKeepAwake()
+    services = await make_services(keep_awake=awake)
+    meeting_id = await new_meeting(services)
+    await services.sessions.start(meeting_id, StartRequest())
+    assert awake.calls == ["hold"]
+    await services.sessions.pause(meeting_id)
+    await services.sessions.resume(meeting_id)
+    await services.sessions.stop(meeting_id)
+    assert awake.calls == ["hold", "release", "hold", "release"]
+    await services.stop()
+
+
+async def test_sleep_raises_and_later_clears_a_notice(
+    svc: Services, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from stenivo.session import controller as ctl
+
+    meeting_id = await new_meeting(svc)
+    await svc.sessions.start(meeting_id, StartRequest())
+    active = svc.sessions._active  # pyright: ignore[reportPrivateUsage]
+    assert active is not None
+    slept = iter([600.0, None, None])
+    monkeypatch.setattr(active.sleep, "check", lambda: next(slept))
+    published: list[dict[str, Any]] = []
+    monkeypatch.setattr(svc.hub, "publish", lambda _m, payload: published.append(payload))
+
+    svc.sessions._check_sleep(active)  # pyright: ignore[reportPrivateUsage]
+    notice = [p for p in published if p.get("code") == "slept"]
+    assert notice[-1]["active"] is True
+    assert "about 10 min" in notice[-1]["message"]
+    snapshot = await svc.sessions.snapshot(meeting_id)
+    assert any(w.code == "slept" for s in snapshot.sources for w in s.warnings)
+
+    svc.sessions._check_sleep(active)  # pyright: ignore[reportPrivateUsage]
+    assert len([p for p in published if p.get("code") == "slept"]) == 1  # still showing
+    monkeypatch.setattr(ctl, "SLEEP_NOTICE_SECONDS", 0.0)
+    svc.sessions._check_sleep(active)  # pyright: ignore[reportPrivateUsage]
+    assert [p for p in published if p.get("code") == "slept"][-1]["active"] is False
     await svc.sessions.stop(meeting_id)

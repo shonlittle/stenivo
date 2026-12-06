@@ -208,9 +208,9 @@ export function NewMeetingPage() {
         <button
           type="submit"
           disabled={busy}
-          className="inline-flex items-center gap-2 rounded-md bg-recording px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+          className="inline-flex items-center gap-2 rounded-md bg-recording px-4 py-2 text-sm font-semibold text-on-recording disabled:opacity-50"
         >
-          <span aria-hidden className="size-2 rounded-full bg-white" />
+          <span aria-hidden className="size-2 rounded-full bg-on-recording" />
           {busy ? 'Starting…' : 'Start recording'}
         </button>
       </form>

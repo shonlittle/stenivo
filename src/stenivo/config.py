@@ -65,7 +65,13 @@ class Settings(BaseSettings):
 
     # --- Transcription ------------------------------------------------------
     stt_provider: Literal["local", "cloud", "fake"] = "local"
-    whisper_model: str = "base"
+    whisper_model: str = "small"
+    # Threads per Whisper call (0 = CTranslate2's default, one per core up to 4).
+    whisper_threads: int = Field(default=0, ge=0, le=16)
+    # Candidate wordings compared for final lines (1 = greedy); interims stay greedy.
+    whisper_beam_size: int = Field(default=5, ge=1, le=10)
+    # auto: Apple GPU on Apple silicon (falls back to the CPU), else CPU.
+    whisper_device: Literal["auto", "cpu", "mps"] = "auto"
     interim_interval_seconds: float = Field(default=1.5, ge=0)
 
     # --- LLM ----------------------------------------------------------------
@@ -78,6 +84,9 @@ class Settings(BaseSettings):
     # --- Audio --------------------------------------------------------------
     # "synthetic" replaces devices with generated speech-like audio (demos, e2e tests).
     audio_backend: Literal["device", "synthetic"] = "device"
+    # With the synthetic backend: loop <dir>/mic.wav and <dir>/system.wav
+    # instead of generated tones (the soak test uses recorded speech).
+    synthetic_audio_dir: Path | None = None
     system_device_hint: str = "blackhole"
     sample_rate: int = 16000
     silence_rms: float = Field(default=0.01, gt=0)
@@ -88,6 +97,8 @@ class Settings(BaseSettings):
     no_audio_warning_seconds: float = Field(default=20, gt=0)
     audio_lost_warning_seconds: float = Field(default=90, gt=0)
     keep_raw_audio: bool = False
+    # Ask macOS not to idle-sleep while recording (``caffeinate -i``).
+    prevent_sleep: bool = True
 
     @field_validator("host")
     @classmethod
@@ -103,10 +114,10 @@ class Settings(BaseSettings):
             raise ValueError(f"host must be a loopback address, got {value!r}")
         return value
 
-    @field_validator("data_dir", "frontend_dist")
+    @field_validator("data_dir", "frontend_dist", "synthetic_audio_dir")
     @classmethod
-    def _expand(cls, value: Path) -> Path:
-        return value.expanduser()
+    def _expand(cls, value: Path | None) -> Path | None:
+        return value.expanduser() if value is not None else None
 
     @property
     def logs_dir(self) -> Path:
