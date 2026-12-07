@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>Stenivo</string>
+  <key>CFBundleDisplayName</key>
+  <string>Stenivo</string>
+  <key>CFBundleIdentifier</key>
+  <string>app.stenivo.desktop</string>
+  <key>CFBundleExecutable</key>
+  <string>Stenivo</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>@VERSION@</string>
+  <key>CFBundleVersion</key>
+  <string>@VERSION@</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>14.0</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.productivity</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Stenivo records your microphone during meetings you start, to transcribe them on this Mac.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Stenivo records call audio during meetings you start, to transcribe them on this Mac.</string>
+</dict>
+</plist>

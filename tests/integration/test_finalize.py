@@ -326,7 +326,7 @@ async def test_shutdown_while_finalizing_leaves_it_finishable(
     slow.push(NotesDelta(rolling_summary="x"), FinalNotes(executive_summary="never"))
     svc.sessions._launch_finalize(mid)  # pyright: ignore[reportPrivateUsage]
     await asyncio.sleep(0.1)
-    with pytest.raises(ConflictError, match="Wait until"):
+    with pytest.raises(ConflictError, match="still being written"):
         await svc.meetings.delete(mid)
     await svc.stop()
 

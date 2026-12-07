@@ -73,7 +73,7 @@ describe('App shell', () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
     renderApp('/settings')
     const alerts = await screen.findAllByRole('alert')
-    expect(alerts[0]).toHaveTextContent('Cannot reach the Stenivo backend')
+    expect(alerts[0]).toHaveTextContent("Can't reach Stenivo")
   })
 
   it('shows a persistent recording indicator while a meeting records', async () => {

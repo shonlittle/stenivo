@@ -120,7 +120,7 @@ function ParticipantsEditor({ meeting, onChanged }: Props) {
           type="button"
           disabled={!dirty || blank || saving}
           onClick={() => void save()}
-          className="ml-auto rounded-md bg-accent px-3 py-1 text-sm font-medium text-white disabled:opacity-40"
+          className="ml-auto rounded-md bg-accent px-3 py-1 text-sm font-medium text-on-accent disabled:opacity-40"
         >
           Save participants
         </button>

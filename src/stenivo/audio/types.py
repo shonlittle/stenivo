@@ -61,6 +61,7 @@ WarningCode = Literal[
     "mic_permission",  # mic delivers exact digital silence: permission denied?
     "device_lost",
     "overrun",  # consumer too slow; oldest audio dropped
+    "slept",  # the Mac slept during the recording (raised by the session controller)
 ]
 
 

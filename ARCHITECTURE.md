@@ -37,7 +37,7 @@
 | Frontend | **React + TypeScript + Vite** | change (vanilla HTML) | Required TS; component testing; the IA page is a single 980-line file. **[DECISION]** |
 | UI kit | Tailwind CSS + Radix primitives (shadcn/ui pattern), `react-resizable-panels`, `lucide-react` | new | Accessible, themeable light/dark, small. |
 | Client state | TanStack Query (REST) + Zustand (live session store) | new | Clear split between server data and streaming state. |
-| App shell | Phase 1: local web UI in the browser; then **pywebview** window (WKWebView, always-on-top option) | evolves IA | pywebview keeps a pure-Python process; Tauri/Electron would add a second runtime. **[DECISION]** |
+| App shell | Local web UI in the browser, or the **pywebview** window (`stenivo-app`, WKWebView, always-on-top, title mirrors ● REC); a lightweight `Stenivo.app` bundle runs it from the checkout | evolves IA | pywebview keeps a pure-Python process; Tauri/Electron would add a second runtime. |
 | Tests | pytest, pytest-asyncio, httpx `AsyncClient`, hypothesis (dedupe); Vitest + Testing Library; Playwright e2e | new (IA had none) | |
 | Quality | ruff (lint+format), pyright (strict on `src/stenivo`), oxlint, Prettier, pre-commit | new | |
 
@@ -129,7 +129,11 @@ src/stenivo/
   api/
     deps.py auth.py
     routes/ meetings.py session.py notes.py export.py devices.py settings.py templates.py
+            retention.py
     ws.py
+  session/power.py        # keep-awake while recording (caffeinate), sleep detection
+  desktop.py              # stenivo-app: server thread + pywebview window (on top, title)
+  tools/soak.py           # stenivo-soak: long-run memory / CPU / latency vs budgets
 tests/ (unit/, integration/, fixtures/audio/*.wav)
 frontend/ (Vite app)
 native/ (Phase 1.5: Swift audio-tap helper)
@@ -166,8 +170,9 @@ device warm and avoids re-permission prompts). Stop = streams closed, queues
 
 ### macOS permissions
 - Microphone: TCC grants to the *host process*. In dev that's Terminal/iTerm/
-  the IDE; in the pywebview bundle it's Stenivo.app (needs
-  `NSMicrophoneUsageDescription`). The backend probes a 100 ms open on start
+  the IDE; in the app bundle (`scripts/build-macos-app.sh`, `dist/Stenivo.app`,
+  Info.plist from `packaging/macos/`) it's Stenivo.app, whose
+  `NSMicrophoneUsageDescription` macOS shows in the prompt. The backend probes a 100 ms open on start
   and returns a typed `mic_permission_denied` error with a deep link to
   System Settings ▸ Privacy ▸ Microphone.
 - BlackHole needs no permission. The Phase 1.5 Core Audio tap needs the
@@ -478,9 +483,9 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
 | Risk | Mitigation |
 |---|---|
 | BlackHole setup friction; Multi-Output disables volume keys | Clear guided setup + watchdog (from IA); Core Audio tap helper in Phase 1.5 |
-| Local Whisper latency/CPU on long meetings | faster-whisper int8, `base` default, measured soak test; cloud provider opt-in |
+| Local Whisper latency/CPU on long meetings | faster-whisper `small` default on the Apple GPU (Metal, float16; int8 CPU fallback), beam search (5) for final lines and one greedy pass for interims, tokens capped per call (repetition loops once stalled the worker for 10–40 s); interim lines capped at 25 % of the transcription worker (they used to keep Whisper busy on every core and delay finals); `stenivo-soak` measures against budgets ([docs/soak-test.md](docs/soak-test.md)); `STENIVO_WHISPER_THREADS`; cloud provider opt-in |
 | Speaker identification quality | Source-based labels (reliable), diarization only when provider supports it, generic labels otherwise, user mapping |
-| Long sessions (2–4 h): memory, drift, sleep | Bounded queues, no in-RAM audio history, segment-level persistence, wall-clock + sample-clock timestamps, handle sleep/wake as device-loss |
+| Long sessions (2–4 h): memory, drift, sleep | Bounded queues, no in-RAM audio history, segment-level persistence, wall-clock + sample-clock timestamps. Sleep: `caffeinate -i` while recording (not while paused); a wall-vs-monotonic clock jump means the Mac slept anyway → notice to the user, devices recovered by the device-loss path; the meeting clock skips the sleep (`session/power.py`) |
 | LLM cost/latency growth | Delta-only windows, prompt caching, coalesced triggers, per-call token ledger, configurable models |
 | Hallucinated commitments | Evidence-required schema, null-unless-stated owner/due, validator, UI evidence links |
 | Prompt injection via transcript | Data delimiting, no tools, evidence-linked output |

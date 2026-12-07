@@ -39,7 +39,7 @@ class SessionStore:
                 )
             ).first()
         if row is None:
-            raise NotFoundError(f"Meeting {meeting_id} not found")
+            raise NotFoundError("This meeting no longer exists. It may have been deleted.")
         return MeetingStatus(row[0]), row[1], row[2]
 
     async def transition(self, meeting_id: str, action: Action, **fields: object) -> MeetingStatus:

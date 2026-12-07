@@ -7,10 +7,9 @@ and in-person meetings, transcribes them in real time, and builds organised
 notes — decisions, action items, open questions, risks — while you focus on
 the conversation. No bot joins your call.
 
-> **Project status:** early development. Recording, live local transcription,
-> the live meeting screen, incremental AI notes, the post-meeting summary and
-> exports work; the meeting history and settings screens are next. See
-> [PLAN.md](PLAN.md) and [ARCHITECTURE.md](ARCHITECTURE.md).
+> **Project status:** Phase 1 feature-complete, pre-release. Runs from a source
+> checkout as a desktop window or in the browser. See [PLAN.md](PLAN.md) and
+> [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Features (Phase 1 scope)
 
@@ -62,17 +61,38 @@ git clone <repo-url> stenivo && cd stenivo
 ./scripts/setup.sh
 ```
 
+### Running Stenivo
+
+As a desktop window (recommended):
+
 ```bash
-./scripts/dev.sh
+uv run stenivo-app
 ```
 
-`dev.sh` runs the backend with auto-reload and the Vite dev server; open
-<http://127.0.0.1:5173>. To run it the way a user would (UI built once and
-served by the backend on <http://127.0.0.1:8765>):
+Or build a double-clickable **Stenivo.app** for this checkout (in `dist/`;
+drag it to the Dock or Applications). Rebuild it after pulling changes:
+
+```bash
+./scripts/build-macos-app.sh
+```
+
+In a browser tab instead, on <http://127.0.0.1:8765>:
 
 ```bash
 ./scripts/start.sh
 ```
+
+For development, `dev.sh` runs the backend with auto-reload and the Vite dev
+server on <http://127.0.0.1:5173>:
+
+```bash
+./scripts/dev.sh
+```
+
+The desktop window can stay **on top** of other windows (pin button at the
+bottom of the sidebar), which helps beside a video call; in a narrow window
+the sidebar folds into icons. Closing the window while recording asks first;
+the meeting is kept and can be resumed or finished.
 
 Enter your Anthropic API key under **Settings ▸ AI notes**. It is stored in
 the macOS Keychain and never shown again. `ANTHROPIC_API_KEY` in a local
@@ -128,10 +148,19 @@ key. Leave out `STENIVO_LLM_PROVIDER=fake` to get real AI notes from Claude
 
 ### Microphone permission
 
-macOS asks for microphone access the first time you record. While running
-from source, the permission belongs to your terminal or IDE. If recording
-fails with a permission error, enable it in **System Settings ▸ Privacy &
-Security ▸ Microphone**.
+macOS asks for microphone access the first time you record. With
+**Stenivo.app** the request names Stenivo; with `uv run stenivo-app`,
+`start.sh` or `dev.sh` the permission belongs to your terminal or IDE. If
+recording fails with a permission error, enable it in **System Settings ▸
+Privacy & Security ▸ Microphone**.
+
+### Sleep
+
+While a meeting records, Stenivo keeps your Mac from going to sleep on its
+own (closing the lid still sleeps it). If the Mac sleeps anyway, nothing is
+recorded meanwhile; when it wakes, recording continues, devices that stopped
+are reopened, and a notice says how long it was asleep. Paused meetings don't
+keep the Mac awake.
 
 ## Configuration
 
@@ -140,11 +169,14 @@ development are documented in [.env.example](.env.example).
 
 | Setting | Default |
 |---|---|
-| Transcription | Local Whisper (`base`) |
+| Transcription | Local Whisper (`small`) |
 | AI notes model | `claude-opus-5-5` (configurable) |
 | Notes refresh | every 90 s with ≥ 150 new words |
 | Raw audio | not kept (when kept: deleted after 7 days) |
 | Meeting retention | keep forever |
+| Whisper runs on | Apple GPU on Apple silicon, else the CPU (`STENIVO_WHISPER_DEVICE=cpu` to force the CPU; on Intel Macs choose the Base model in Settings) |
+| Whisper beam size | 5 for final lines (`STENIVO_WHISPER_BEAM_SIZE=1` is faster, less accurate) |
+| Whisper CPU threads | automatic (`STENIVO_WHISPER_THREADS=2` is gentler on older Macs, a little slower) |
 
 Past meetings are under **Meeting History**: search them, open one to read the
 summary, transcript and notes, match speaker labels to participants, export
@@ -165,6 +197,13 @@ uv run ruff check . && uv run pyright
 
 ```bash
 cd frontend && npm run lint && npm run typecheck && npm test
+```
+
+A long-run check of memory, CPU and transcript latency (see
+[docs/soak-test.md](docs/soak-test.md)):
+
+```bash
+uv run stenivo-soak --hours 3 --stt local --report soak.md
 ```
 
 ## Acknowledgements

@@ -4,7 +4,9 @@
   Assistant, so the user's own chatter never delays the other side) and
   transcribed one at a time on a worker thread.
 - Interim text re-transcribes the latest in-progress speech per source, only
-  when no final is waiting; stale interims are discarded.
+  when no final is waiting; stale interims are discarded. Interims may use at
+  most ``interim_share`` of the worker's time: back to back they kept Whisper
+  busy on every core and delayed finals (soak test, M8).
 - Every final is **saved before it is published**, so a crash never loses a
   line the user already saw.
 - Provider failures are retried with exponential backoff. Audio waiting
@@ -20,6 +22,7 @@ import contextlib
 import heapq
 import itertools
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
@@ -87,6 +90,8 @@ class TranscriptionConfig:
     retry_max_seconds: float = 30.0
     prompt_chars: int = 200  # previous text given to Whisper for continuity
     drain_timeout_seconds: float = 120.0
+    # After an interim that took d seconds, the next waits about d * (1/share - 1).
+    interim_share: float = 0.25
 
 
 class TranscriptionService:
@@ -100,6 +105,7 @@ class TranscriptionService:
         config: TranscriptionConfig | None = None,
         *,
         sleep: Sleep = asyncio.sleep,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self.meeting_id = meeting_id
         self._mode = mode
@@ -108,6 +114,8 @@ class TranscriptionService:
         self._publish = publish
         self._cfg = config or TranscriptionConfig()
         self._sleep = sleep
+        self._monotonic = monotonic
+        self._interim_ready_at = 0.0
 
         self._loop: asyncio.AbstractEventLoop | None = None
         self._finals: list[tuple[int, int, Utterance]] = []
@@ -214,6 +222,12 @@ class TranscriptionService:
                 await self._final(utterance)
                 self._in_flight = None
             elif self._partials and not self._degraded and not self._stopping:
+                wait = self._interim_ready_at - self._monotonic()
+                if wait > 0:  # interim budget used up: idle unless a final arrives
+                    self._wakeup.clear()
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(self._wakeup.wait(), wait)
+                    continue
                 source = min(self._partials, key=lambda s: _PRIORITY[s])
                 await self._interim(self._partials.pop(source))
             elif self._stopping:
@@ -222,13 +236,14 @@ class TranscriptionService:
                 self._wakeup.clear()
                 await self._wakeup.wait()
 
-    async def _call(self, utterance: Utterance) -> TranscriptionResult:
+    async def _call(self, utterance: Utterance, *, interim: bool = False) -> TranscriptionResult:
         prompt = self._context.get(utterance.source) or None
         return await asyncio.to_thread(
             self._transcriber.transcribe,
             utterance.samples,
             language=self._cfg.language,
             prompt=prompt,
+            interim=interim,
         )
 
     async def _final(self, utterance: Utterance) -> None:
@@ -297,10 +312,15 @@ class TranscriptionService:
         source = utterance.source
         if utterance.start_ms < self._last_final_end.get(source, -1):
             return  # that utterance has already been finalized
+        started = self._monotonic()
         try:
-            result = await self._call(utterance)
+            result = await self._call(utterance, interim=True)
         except TranscriptionError:
             return  # interims are best-effort; finals carry the retry logic
+        finally:
+            took = self._monotonic() - started
+            share = min(1.0, max(0.01, self._cfg.interim_share))
+            self._interim_ready_at = self._monotonic() + took * (1 / share - 1)
         if utterance.start_ms < self._last_final_end.get(source, -1) or self._finals:
             return  # superseded while we were transcribing
         text = clean_text(result, utterance.duration_ms)

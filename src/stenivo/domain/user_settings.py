@@ -27,7 +27,7 @@ class UserSettings(BaseModel):
     echo_gate_seconds: float = Field(default=0.5, ge=0, le=5)
     # Transcription
     stt_provider: Literal["local", "cloud", "fake"] = "local"
-    whisper_model: Literal["tiny", "base", "small", "medium", "large-v3"] = "base"
+    whisper_model: Literal["tiny", "base", "small", "medium", "large-v3"] = "small"
     # AI notes
     llm_provider: Literal["anthropic", "fake"] = "anthropic"
     incremental_model: ModelId = "claude-opus-5-5"

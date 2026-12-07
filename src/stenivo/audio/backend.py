@@ -121,7 +121,9 @@ class SoundDeviceBackend:
                     callback=_callback,
                 )
             except Exception as exc:
-                raise BackendError(f"Could not open audio device: {exc}") from exc
+                raise BackendError(
+                    f"Could not open the audio device. Check it is connected and try again. ({exc})"
+                ) from exc
         return _LockedStream(stream, self._lock)
 
     def reinitialize(self) -> None:
@@ -142,7 +144,10 @@ class _LockedStream:
             try:
                 self._stream.start()
             except Exception as exc:
-                raise BackendError(f"Could not start audio device: {exc}") from exc
+                raise BackendError(
+                    "Could not start the audio device. Check it is connected and try again. "
+                    f"({exc})"
+                ) from exc
 
     def stop(self) -> None:
         with self._lock:

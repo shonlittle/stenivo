@@ -150,6 +150,8 @@ async def test_interim_text_and_stale_interims_are_skipped() -> None:
     await h.service.drain()
     assert len(h.of(TranscriptInterim)) == 1
     assert len(h.finals()) == 1
+    # Interims are marked so a provider can keep them fast; finals are not.
+    assert h.transcriber.interim_flags == [True, False]
 
 
 async def test_previous_text_is_given_as_context() -> None:
@@ -251,3 +253,31 @@ async def test_partials_are_not_transcribed_while_degraded() -> None:
 def test_result_text_joins_segments() -> None:
     r = TranscriptionResult([ResultSegment(0, 1, " a "), ResultSegment(1, 2, "b")])
     assert r.text == "a b"
+
+
+async def test_interims_use_a_bounded_share_of_the_worker() -> None:
+    now = [0.0]
+
+    class Slow(FakeTranscriber):
+        def transcribe(self, samples, *, language, prompt=None, interim=False):  # type: ignore[no-untyped-def]
+            now[0] += 1.0  # each call "takes" one second
+            return super().transcribe(samples, language=language, prompt=prompt, interim=interim)
+
+    h = Harness(Slow(), interim_share=0.25)
+    h.service._monotonic = lambda: now[0]  # pyright: ignore[reportPrivateUsage]
+    await h.service.start()
+    h.service.submit(PartialEvent(utt(AudioSource.MIC, 0, 2000)))
+    await settle()
+    assert len(h.of(TranscriptInterim)) == 1
+    h.service.submit(PartialEvent(utt(AudioSource.MIC, 0, 3500)))
+    await settle()
+    assert len(h.of(TranscriptInterim)) == 1  # waits until t = 1 + 3 s
+    # A final is never held back by the interim budget.
+    h.service.submit(UtteranceEvent(utt(AudioSource.SYSTEM, 0, 1500)))
+    await settle()
+    assert len(h.finals()) == 1
+    now[0] = 10.0
+    h.service.submit(PartialEvent(utt(AudioSource.MIC, 0, 5000)))
+    await settle()
+    assert len(h.of(TranscriptInterim)) == 2
+    await h.service.drain()

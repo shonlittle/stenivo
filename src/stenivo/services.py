@@ -16,6 +16,7 @@ from stenivo.notes.service import NotesService
 from stenivo.secrets import Credentials, KeychainSecretStore, MemorySecretStore, SecretStore
 from stenivo.session.controller import SessionController, SourceFactory
 from stenivo.session.hub import EventHub
+from stenivo.session.power import KeepAwake, NoKeepAwake, default_keep_awake
 from stenivo.storage.db import Database
 from stenivo.storage.meetings import MeetingRepository
 from stenivo.storage.notes import LlmCallRepository, NotesRepository
@@ -40,6 +41,7 @@ class Overrides:
     transcription_config: TranscriptionConfig | None = None
     llm_factory: Callable[[UserSettings], LLMProvider] | None = None
     notes_poll_seconds: float | None = None
+    keep_awake: KeepAwake | None = None
 
 
 @dataclass(frozen=True)
@@ -84,7 +86,12 @@ class Services:
             use_memory = env.secret_store == "memory"  # noqa: S105 - store name, not a secret
             secret_store = MemorySecretStore() if use_memory else KeychainSecretStore()
         transcripts = TranscriptRepository(db)
-        whisper = WhisperModelManager(env.data_dir / "models", env.whisper_model)
+        whisper = WhisperModelManager(
+            env.data_dir / "models",
+            env.whisper_model,
+            threads=env.whisper_threads,
+            device=env.whisper_device,
+        )
         hub = EventHub()
         credentials = Credentials(secret_store, env)
         anthropic = AnthropicProvider(lambda: credentials.api_key("anthropic"))
@@ -126,6 +133,8 @@ class Services:
             transcription_config=o.transcription_config,
             notes=notes,
             finalizer=finalizer,
+            keep_awake=o.keep_awake
+            or (default_keep_awake() if env.prevent_sleep else NoKeepAwake()),
         )
         return cls(
             db=db,

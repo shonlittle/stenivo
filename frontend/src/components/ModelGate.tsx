@@ -38,7 +38,7 @@ export function ModelGate({ enabled }: { enabled: boolean }) {
           )}
           <button
             type="button"
-            className="mt-2 inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-white"
+            className="mt-2 inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-on-accent"
             onClick={() => {
               setError(null)
               prepareModel()

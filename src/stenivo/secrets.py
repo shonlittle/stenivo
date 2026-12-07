@@ -24,6 +24,9 @@ Provider = Literal["anthropic"]
 PROVIDERS: tuple[Provider, ...] = ("anthropic",)
 
 
+_UNLOCK = "Unlock your login keychain and try again."
+
+
 class SecretStoreError(RuntimeError):
     pass
 
@@ -41,13 +44,17 @@ class KeychainSecretStore:
         try:
             return keyring.get_password(KEYCHAIN_SERVICE, name)
         except keyring.errors.KeyringError as exc:
-            raise SecretStoreError("Could not read from the Keychain") from exc
+            raise SecretStoreError(
+                f"Could not read the key from the macOS Keychain. {_UNLOCK}"
+            ) from exc
 
     def set(self, name: str, value: str) -> None:
         try:
             keyring.set_password(KEYCHAIN_SERVICE, name, value)
         except keyring.errors.KeyringError as exc:
-            raise SecretStoreError("Could not write to the Keychain") from exc
+            raise SecretStoreError(
+                f"Could not save the key to the macOS Keychain. {_UNLOCK}"
+            ) from exc
 
     def delete(self, name: str) -> None:
         try:
@@ -55,7 +62,9 @@ class KeychainSecretStore:
         except keyring.errors.PasswordDeleteError:
             return  # already absent
         except keyring.errors.KeyringError as exc:
-            raise SecretStoreError("Could not delete from the Keychain") from exc
+            raise SecretStoreError(
+                f"Could not remove the key from the macOS Keychain. {_UNLOCK}"
+            ) from exc
 
 
 class MemorySecretStore:

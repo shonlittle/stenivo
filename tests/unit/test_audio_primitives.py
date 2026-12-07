@@ -152,3 +152,18 @@ def test_clock_excludes_pauses_and_supports_offset() -> None:
 def test_sample_ms_conversion() -> None:
     assert samples_to_ms(SAMPLE_RATE) == 1000
     assert ms_to_samples(250) == SAMPLE_RATE // 4
+
+
+def test_looping_synthetic_source_never_loses_samples_at_the_seam() -> None:
+    import numpy as np
+
+    from stenivo.audio.sources import SyntheticSource
+    from stenivo.domain.enums import AudioSource
+
+    cycle = np.arange(16000 * 3 + 500, dtype=np.float32)  # not a whole number of blocks
+    source = SyntheticSource(AudioSource.MIC, cycle=cycle)
+    source._realtime = False  # pyright: ignore[reportPrivateUsage]
+    blocks = [source.read(0) for _ in range(500)]
+    samples = np.concatenate([b.samples for b in blocks if b is not None])
+    assert all(b is not None and len(b.samples) == 1024 for b in blocks)
+    assert np.array_equal(samples, np.resize(cycle, len(samples)))  # seamless loop

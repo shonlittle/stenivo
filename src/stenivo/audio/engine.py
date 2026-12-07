@@ -63,11 +63,15 @@ def pipeline_config(
 
 def validate_selection(mode: RecordingMode, devices: DeviceSelection) -> None:
     needed = MODE_SOURCES[mode]
-    missing = [s.value for s in needed if not devices.for_source(s)]
+    names = {AudioSource.MIC: "a microphone", AudioSource.SYSTEM: "a system-audio device"}
+    missing = [names[s] for s in needed if not devices.for_source(s)]
     if missing:
-        raise CaptureError(f"Choose a device for: {', '.join(missing)}")
+        raise CaptureError(f"Choose {' and '.join(missing)} before recording.")
     if mode is RecordingMode.VIRTUAL and devices.mic == devices.system:
-        raise CaptureError("Microphone and system audio must be different devices")
+        raise CaptureError(
+            "The microphone and system audio need to be different devices. "
+            "For call audio choose BlackHole (see the README)."
+        )
 
 
 class CaptureEngine:

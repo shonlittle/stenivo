@@ -12,7 +12,7 @@ function dotClass(state: string | null): string {
     case 'paused':
       return 'bg-warning'
     case 'lost':
-      return 'bg-recording animate-pulse'
+      return 'bg-recording animate-pulse motion-reduce:animate-none'
     default:
       return 'bg-muted'
   }

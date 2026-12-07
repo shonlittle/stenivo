@@ -73,7 +73,9 @@ class DeviceSource:
     def start(self) -> None:
         device = find_device(self._backend, self._wanted)
         if device is None:
-            raise SourceUnavailableError(f"Audio device not found: {self._wanted}")
+            raise SourceUnavailableError(
+                f"{self._wanted} is not connected. Plug it in or choose another device."
+            )
         capture = AudioCapture(
             self._backend, device, queue_seconds=self._queue_seconds, time_fn=self._time
         )
@@ -107,6 +109,15 @@ class DeviceSource:
         self.start()
 
 
+def load_samples(path: Path) -> Samples:
+    """An audio file as 16 kHz mono float32."""
+    data, rate = soundfile.read(path, dtype="float32", always_2d=True)
+    mono = data.mean(axis=1).astype(np.float32)
+    if rate != SAMPLE_RATE:
+        mono = soxr.resample(mono, rate, SAMPLE_RATE).astype(np.float32)
+    return mono
+
+
 class ArraySource:
     """Replays samples in fixed blocks, then reports silence-free emptiness.
 
@@ -135,11 +146,7 @@ class ArraySource:
 
     @classmethod
     def from_file(cls, kind: AudioSource, path: Path, **kwargs: object) -> ArraySource:
-        data, rate = soundfile.read(path, dtype="float32", always_2d=True)
-        mono = data.mean(axis=1).astype(np.float32)
-        if rate != SAMPLE_RATE:
-            mono = soxr.resample(mono, rate, SAMPLE_RATE).astype(np.float32)
-        return cls(kind, mono, **kwargs)  # type: ignore[arg-type]
+        return cls(kind, load_samples(path), **kwargs)  # type: ignore[arg-type]
 
     @property
     def device_name(self) -> str | None:
@@ -193,17 +200,28 @@ class SyntheticSource(ArraySource):
         pause_seconds: float = 1.6,
         offset_seconds: float = 0.0,
         frequency: float = 220.0,
+        cycle: Samples | None = None,
     ) -> None:
-        n_talk = round(talk_seconds * SAMPLE_RATE)
-        n_pause = round(pause_seconds * SAMPLE_RATE)
-        t = np.arange(n_talk) / SAMPLE_RATE
-        burst = (0.2 * np.sin(2 * np.pi * frequency * t)).astype(np.float32)
+        if cycle is None:
+            n_talk = round(talk_seconds * SAMPLE_RATE)
+            n_pause = round(pause_seconds * SAMPLE_RATE)
+            t = np.arange(n_talk) / SAMPLE_RATE
+            burst = (0.2 * np.sin(2 * np.pi * frequency * t)).astype(np.float32)
+            cycle = np.concatenate([burst, np.zeros(n_pause, dtype=np.float32)])
         lead = np.zeros(round(offset_seconds * SAMPLE_RATE), dtype=np.float32)
-        self._cycle = np.concatenate([burst, np.zeros(n_pause, dtype=np.float32)])
+        self._cycle = cycle.astype(np.float32, copy=False)
         super().__init__(kind, np.concatenate([lead, self._cycle]), realtime=True, name="Synthetic")
 
+    @classmethod
+    def looping(cls, kind: AudioSource, path: Path) -> SyntheticSource:
+        """Loop a recorded clip forever (soak tests with real speech)."""
+        return cls(kind, cycle=load_samples(path))
+
     def read(self, timeout: float) -> Chunk | None:
-        if self.exhausted:
+        # Refill before the last partial block: a short block would leave the
+        # real-time pacing a block ahead of the audio, and timestamps would
+        # fall further behind the clock on every loop (found by the soak test).
+        while len(self._samples) - self._pos < self._block:
             self._samples = np.concatenate([self._samples[self._pos :], self._cycle])
             self._pos = 0
         return super().read(timeout)

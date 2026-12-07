@@ -292,9 +292,11 @@ class MeetingRepository:
         async with self._db.session() as session, session.begin():
             meeting = await _load(session, meeting_id)
             if meeting.status in (MeetingStatus.RECORDING, MeetingStatus.PAUSED):
-                raise ConflictError("Stop recording before deleting this meeting")
+                raise ConflictError("Stop recording before deleting this meeting.")
             if meeting.status == MeetingStatus.FINALIZING:
-                raise ConflictError("Wait until the summary is written, then delete")
+                raise ConflictError(
+                    "The summary is still being written. Delete the meeting once it is done."
+                )
             audio_paths = list(
                 await session.scalars(
                     select(m.AudioFile.path).where(m.AudioFile.meeting_id == meeting_id)
@@ -368,7 +370,7 @@ async def _speaker_names(session: AsyncSession, meeting_id: str) -> dict[tuple[s
 async def _load(session: AsyncSession, meeting_id: str) -> m.Meeting:
     meeting = await session.get(m.Meeting, meeting_id)
     if meeting is None:
-        raise NotFoundError(f"Meeting {meeting_id} not found")
+        raise NotFoundError("This meeting no longer exists. It may have been deleted.")
     return meeting
 
 

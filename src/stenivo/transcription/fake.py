@@ -33,12 +33,19 @@ class FakeTranscriber:
         self._lock = threading.Lock()
         self.failures_left = failures
         self.calls: list[tuple[int, str | None]] = []
+        self.interim_flags: list[bool] = []
 
     def transcribe(
-        self, samples: Samples, *, language: str, prompt: str | None = None
+        self,
+        samples: Samples,
+        *,
+        language: str,
+        prompt: str | None = None,
+        interim: bool = False,
     ) -> TranscriptionResult:
         with self._lock:
             self.calls.append((len(samples), prompt))
+            self.interim_flags.append(interim)
             if self.failures_left > 0:
                 self.failures_left -= 1
                 raise TranscriptionError("fake provider unavailable")
