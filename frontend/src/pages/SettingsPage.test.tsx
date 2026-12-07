@@ -13,6 +13,11 @@ function routes(overrides: Record<string, unknown> = {}) {
     'GET /info': APP_INFO,
     'GET /devices': DEVICES,
     'GET /transcription': READY,
+    'GET /transcription/voices': {
+      ...READY,
+      provider: 'sherpa-onnx',
+      model: 'campplus-en-voxceleb',
+    },
     'GET /settings/credentials': [{ provider: 'anthropic', configured: false, source: 'none' }],
     'GET /settings': SETTINGS,
     'GET /retention': RETENTION,
@@ -38,6 +43,28 @@ const patches = (calls: { method: string; url: string; body: unknown }[]) =>
   calls.filter((c) => c.method === 'PATCH').map((c) => c.body)
 
 describe('SettingsPage', () => {
+  it('turns voice separation off and offers the voice model when it is missing', async () => {
+    const { calls } = mockApi(
+      routes({
+        'GET /transcription/voices': {
+          ...READY,
+          provider: 'sherpa-onnx',
+          model: 'campplus-en-voxceleb',
+          state: 'missing',
+        },
+        'POST /transcription/voices/prepare': { ...READY, state: 'downloading' },
+      }),
+    )
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: /download voice model/i }))
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === '/api/transcription/voices/prepare')).toBe(true),
+    )
+    await userEvent.click(screen.getByLabelText(/tell voices apart in person/i))
+    expect(patches(calls).at(-1)).toEqual({ voice_separation: false })
+    expect(await screen.findByText('Saved — applies to the next recording')).toBeInTheDocument()
+  })
+
   it('saves a choice immediately and says when it applies', async () => {
     const { calls } = mockApi(routes())
     renderPage()

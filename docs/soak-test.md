@@ -99,6 +99,39 @@ Without the GPU (Intel Macs, or `STENIVO_WHISPER_DEVICE=cpu`) Small uses
 about 2.2 cores under this worst-case load, over the 200 % budget, though
 latency is fine. Choose **Base** in Settings on those Macs.
 
+### In person, with voice separation (M9)
+
+1-hour run, 7 December 2026, Apple M2 Max, Whisper `small` on the GPU,
+`uv run stenivo-soak --hours 1 --stt local --mode in_person --sample-seconds 60`.
+Both scripted voices (Samantha, Daniel) are mixed onto the microphone, so every
+line goes through voice separation.
+
+- Transcript lines: 871; notes updates: 41; WebSocket reconnects: 0
+- Speaker labels: Speaker 1, Speaker 2
+- Server memory (RSS): start 655 MB, max 694 MB, end 207 MB
+- Transcript latency: median 1.65 s, p95 5.24 s, max 5.31 s
+
+| Check | Result | Budget | |
+|---|---|---|---|
+| Memory growth after warm-up | 6 MB | ≤ 100 MB | ✅ |
+| Mean CPU (one core) | 27.7 % | ≤ 200 % | ✅ |
+| Latency drift (last vs first quarter) | -3.05 s | ≤ 1 s | ✅ |
+| Transcript latency p95 | 5.24 s | ≤ 6 s | ✅ |
+| Post-meeting processing | 1.4 s | ≤ 60 s, completed | ✅ |
+| Errors | 0 | 0 | ✅ |
+
+The p95 is higher than in virtual meetings because a line split between two
+voices is saved as several segments that arrive together, and each is timed
+from the end of its own audio: the first voice's part waits for the rest of
+the line (up to about 6 s, the soft line limit below).
+
+The first in-person run failed: median 27.5 s, p95 49.1 s. The scripted turns
+pause for 0.4–1.5 s, as people do in a quick back-and-forth, so lines rarely
+reached the 1.2 s pause that ends one and ran to the 45 s cap. Since then, once
+a line has run 6 s a 0.5 s pause also ends it
+(`STENIVO_SOFT_MAX_UTTERANCE_SECONDS`, `STENIVO_SOFT_SILENCE_SECONDS`); this
+applies to every meeting.
+
 ### Previous defaults: Whisper `base` on the CPU, greedy
 
 3-hour run, 4 December 2026, Apple M2 Max,

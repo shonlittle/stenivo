@@ -27,6 +27,7 @@ from stenivo.storage.templates import TemplateRepository
 from stenivo.storage.transcripts import TranscriptRepository
 from stenivo.transcription.base import Transcriber
 from stenivo.transcription.service import TranscriptionConfig
+from stenivo.transcription.speakers import SpeakerModelManager
 from stenivo.transcription.whisper import WhisperModelManager
 
 
@@ -55,6 +56,7 @@ class Services:
     audio_backend: AudioBackend
     transcripts: TranscriptRepository
     whisper: WhisperModelManager
+    voices: SpeakerModelManager
     hub: EventHub
     session_store: SessionStore
     notes_repo: NotesRepository
@@ -92,6 +94,7 @@ class Services:
             threads=env.whisper_threads,
             device=env.whisper_device,
         )
+        voices = SpeakerModelManager(env.data_dir / "models")
         hub = EventHub()
         credentials = Credentials(secret_store, env)
         anthropic = AnthropicProvider(lambda: credentials.api_key("anthropic"))
@@ -125,6 +128,7 @@ class Services:
             settings=settings,
             transcripts=transcripts,
             whisper=whisper,
+            voices=voices,
             audio_backend=audio_backend,
             hub=hub,
             data_dir=env.data_dir,
@@ -146,6 +150,7 @@ class Services:
             audio_backend=audio_backend,
             transcripts=transcripts,
             whisper=whisper,
+            voices=voices,
             hub=hub,
             session_store=session_store,
             notes_repo=notes_repo,

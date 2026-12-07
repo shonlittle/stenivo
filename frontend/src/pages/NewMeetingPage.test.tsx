@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, expect, it } from 'vitest'
 
-import { APP_INFO, DEVICES, mockApi } from '../test/api'
+import { APP_INFO, DEVICES, SETTINGS, mockApi } from '../test/api'
 import { NewMeetingPage } from './NewMeetingPage'
 
 function renderPage() {
@@ -74,6 +74,30 @@ describe('NewMeetingPage', () => {
     expect(screen.getByLabelText('Microphone')).toBeInTheDocument()
     await userEvent.click(screen.getByText('System audio', { selector: 'span' }))
     expect(screen.queryByLabelText('Microphone')).not.toBeInTheDocument()
+  })
+
+  it('in person, asks how many people will talk and passes it on', async () => {
+    const { calls } = mockApi({
+      'GET /info': APP_INFO,
+      'GET /devices': DEVICES,
+      'GET /settings': SETTINGS,
+      'GET /transcription': READY,
+      'GET /transcription/voices': { ...READY, provider: 'sherpa-onnx', state: 'missing' },
+      'POST /meetings': { id: 'm1' },
+      'POST /meetings/m1/session/start': { status: 'recording' },
+    })
+    renderPage()
+    await screen.findByDisplayValue('Built-in Mic (default)')
+    expect(screen.queryByLabelText('How many people will talk?')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByText('In person'))
+    expect(await screen.findByRole('button', { name: /download voice model/i })).toBeInTheDocument()
+    await userEvent.selectOptions(screen.getByLabelText('How many people will talk?'), '2')
+    await userEvent.click(screen.getByRole('button', { name: 'Start recording' }))
+    await userEvent.click(screen.getByLabelText(/participants know/i))
+    await userEvent.click(screen.getAllByRole('button', { name: 'Start recording' }).at(-1)!)
+    expect(await screen.findByText('live page')).toBeInTheDocument()
+    const start = calls.find((c) => c.url.endsWith('/session/start'))
+    expect(start?.body).toEqual({ mic_device: 'Built-in Mic', expected_speakers: 2 })
   })
 
   it('offers the speech model download when it is missing', async () => {

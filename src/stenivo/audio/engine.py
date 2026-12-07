@@ -51,6 +51,8 @@ def pipeline_config(
             silence_seconds=settings.silence_seconds,
             min_utterance_seconds=settings.min_utterance_seconds,
             max_utterance_seconds=settings.max_utterance_seconds,
+            soft_max_utterance_seconds=settings.soft_max_utterance_seconds,
+            soft_silence_seconds=settings.soft_silence_seconds,
         ),
         echo_gate_seconds=(
             settings.echo_gate_seconds if echo_gate_seconds is None else echo_gate_seconds

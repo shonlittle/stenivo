@@ -2,12 +2,8 @@ import { ArrowDown } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { GAP_TEXT, type Interim, formatClock } from '../lib/live'
+import { speakerStyle } from '../lib/speakers'
 import type { SourceName, TranscriptSegment } from '../lib/types'
-
-const SPEAKER_STYLE: Record<string, string> = {
-  Me: 'text-accent',
-  Others: 'text-success',
-}
 
 interface Props {
   segments: TranscriptSegment[]
@@ -73,7 +69,7 @@ export function TranscriptView({ segments, interims, emptyHint, highlight = null
               ) : (
                 <p>
                   <span
-                    className={`mr-1.5 font-medium ${SPEAKER_STYLE[s.speaker_label] ?? ''}`}
+                    className={`mr-1.5 font-medium ${speakerStyle(s.speaker_label)}`}
                     title={s.speaker_name ? s.speaker_label : undefined}
                   >
                     {s.speaker_name ?? s.speaker_label}

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from sqlalchemy import update
+from collections.abc import Mapping
+
+from sqlalchemy import delete, select, update
 
 from stenivo.storage import models as m
 from stenivo.storage.db import Database
@@ -54,6 +56,53 @@ class TranscriptRepository:
             text=GAP_TEXT,
             provider=GAP_PROVIDER,
         )
+
+    async def speaker_labels(self, meeting_id: str, source: str) -> set[str]:
+        async with self._db.session() as session:
+            rows = await session.scalars(
+                select(m.TranscriptSegment.speaker_label)
+                .where(
+                    m.TranscriptSegment.meeting_id == meeting_id,
+                    m.TranscriptSegment.source == source,
+                )
+                .distinct()
+            )
+            return set(rows)
+
+    async def relabel(self, meeting_id: str, source: str, labels: Mapping[int, str]) -> int:
+        """Apply settled speaker labels; returns how many lines changed.
+
+        When any changed, this source's speaker matches are cleared: a label
+        may now stand for someone else.
+        """
+        if not labels:
+            return 0
+        changed = 0
+        async with self._db.session() as session, session.begin():
+            rows = await session.execute(
+                select(m.TranscriptSegment.id, m.TranscriptSegment.speaker_label).where(
+                    m.TranscriptSegment.meeting_id == meeting_id,
+                    m.TranscriptSegment.source == source,
+                    m.TranscriptSegment.id.in_(list(labels)),
+                )
+            )
+            current = {segment_id: label for segment_id, label in rows}
+            for segment_id, label in labels.items():
+                if segment_id in current and current[segment_id] != label:
+                    await session.execute(
+                        update(m.TranscriptSegment)
+                        .where(m.TranscriptSegment.id == segment_id)
+                        .values(speaker_label=label)
+                    )
+                    changed += 1
+            if changed:
+                await session.execute(
+                    delete(m.SpeakerAssignment).where(
+                        m.SpeakerAssignment.meeting_id == meeting_id,
+                        m.SpeakerAssignment.source == source,
+                    )
+                )
+        return changed
 
     async def mark_provider(self, meeting_id: str, *, name: str, is_local: bool) -> None:
         """Record which provider heard this meeting, and whether audio left the Mac."""

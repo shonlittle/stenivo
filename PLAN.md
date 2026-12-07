@@ -4,8 +4,9 @@
 >
 > **Current state:** Architecture approved 2026-12-03 with all recommended
 > options (D1–D5, D7–D9). D6 (cloud STT vendor) is still open and only blocks M3b.
-> M0–M7 merged (PRs #1–#8). M8 implemented on branch `m8-hardening`; its
-> clean-account README walkthrough needs the user. M3b waits for D6.
+> M0–M8 merged (PRs #1–#9); M8's clean-account README walkthrough needs the
+> user. M3b waits for D6. M9 (in-person voice separation) is built (D10–D12
+> approved 2026-12-07); it waits for the user's own in-person test.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -20,6 +21,9 @@
 | D7 | LLM models | `claude-opus-5-5` for incremental + final; user-selectable | Sonnet 5.5 (IA's model) or Haiku 5.5 for incremental pass | M5 |
 | D8 | Python tooling | uv + Python 3.12 | pip + venv | M0 |
 | D9 | Raw audio retention default | Off | On, N days | M2 |
+| D10 | Voice-separation engine (approved 2026-12-07) | Local `sherpa-onnx` speaker embeddings (ONNX, Apache-2.0, arm64 wheels, no PyTorch; ~30 MB model downloaded with approval) + our own clustering | `pyannote.audio` 4 (best offline accuracy, but PyTorch + Lightning and a gated Hugging Face model); cloud diarization via the D6 vendor (audio leaves the Mac) | M9 |
+| D11 | Voiceprint handling (approved 2026-12-07) | Embeddings live in memory for the meeting only, used for the end-of-meeting re-cluster, then discarded; never written to disk or logs | Store per-meeting embeddings in SQLite (re-cluster later, survives a crash); cross-meeting voice enrolment ("this is always Me") — Phase 2, biometric data | M9 |
+| D12 | Voice-separation scope (approved 2026-12-07) | In-person meetings, on by default there (mic → Speaker 1, Speaker 2, …) | Also split "Others" on calls (system audio → Others 1, Others 2; same code, more CPU); opt-in only | M9 |
 
 ## 2. Assumptions (low-risk, reversible — proceeding unless told otherwise)
 
@@ -289,6 +293,75 @@ Keychain, deleted-meeting and can't-start messages now say what to do.
 Not done here: the README walkthrough on a clean macOS account and the
 microphone prompt of the bundle (both need the user).
 
+### M9 — In-person voice separation ◐
+Why: in an in-person test (adult and child, very different voices) every line
+was labelled "Speaker", and quick back-and-forth merged both voices into one
+line, because a line only ends after 1.2 s of silence.
+How it fits: `speaker_label` is already a free string and People already maps
+`(source, label)` to a participant, so labels like "Speaker 1" need no schema
+or export change. Notes cite segment ids, so we never split a saved segment;
+splitting happens before a line is saved.
+Tasks:
+1. Spike (half a day, before anything else): measure embedding time per
+   utterance on this Mac and separation accuracy on a two-voice fixture made
+   with macOS `say` (two clearly different voices, alternating, 0.4–1.5 s gaps).
+   Go/no-go recorded here.
+2. `SpeakerEmbedder` protocol in `stenivo.transcription` (sherpa-onnx provider,
+   explicit model download like Whisper, fake for tests); injected in `main.py`.
+3. Pure online clustering in `stenivo.domain.speakers`: cosine similarity to
+   running centroids, threshold for a new speaker, minimum speech length before
+   an utterance may start a new speaker (short ones join the nearest or the
+   previous speaker), optional expected-speaker count.
+4. Turn splitting: final lines on in-person audio are transcribed with word
+   timestamps; windowed embeddings (~1.5 s, 0.75 s hop) find speaker changes and
+   the words are split into one segment per turn before persistence. Interim
+   lines stay unlabelled ("Speaker") to keep latency.
+5. End-of-meeting pass: offline re-cluster of all embeddings (agglomerative),
+   relabel segments in first-appearance order before the summary runs; the
+   labels the user saw live may change once, and the transcript says so.
+6. UI: distinct colours per speaker label; People tab gains "same person"
+   (merge two labels → relabel segments and keep the participant match);
+   optional "How many people?" on New meeting for in-person.
+7. Settings: voice separation on/off (default per D12), model status/download;
+   the setting never changes a meeting already recording.
+8. Re-run the soak test with separation on; docs (README, ARCHITECTURE, soak).
+Acceptance: on the two-voice fixture ≥ 90 % of words carry the right speaker
+and ≥ 80 % of turn changes with a gap ≥ 0.4 s are split; p95 latency of final
+lines stays ≤ 2.5 s and CPU within budget on the default GPU setup; a real
+in-person test by the user separates two different voices; no embedding or
+audio is written to disk or logs (per D11).
+Tests: clustering (hypothesis: label stability, merge, threshold), splitting by
+word timestamps, relabel + merge through `SessionController`/repository,
+People merge API + component test, slow test with the real model on the
+fixture, Playwright with the fake embedder.
+Delivered: spike go (20 ms per voiceprint; 1 s windows 98–100 % right on
+different `say` voices). `stenivo.domain.speakers` (online clusters, window
+runs, end-of-meeting re-cluster), `stenivo.transcription.speakers` (sherpa-onnx
+CAM++ model manager with pinned SHA-256 and explicit download, `ToneEmbedder`
+fake, `SpeakerSeparator`), word timings through the `Transcriber` protocol,
+the transcription service saving one segment per voice turn,
+`SessionController` creating the separator (warning on the mic source when the
+model is missing) and settling labels after `drain()` (then dropping the
+voiceprints), `TranscriptRepository.relabel`, `POST …/speakers/merge`,
+speakers listed by first appearance, `GET/POST /api/transcription/voices`,
+`voice_separation` setting, `expected_speakers` on start (a count lets voices
+start more readily and caps them). UI: colours per voice, "How many people will
+talk?", voice-model download (New meeting and Settings), "Same person as…" in
+People, transcript reload when labels settle. Notes prompts mention voice
+labels (notes-v2, final-v2). Segmenter soft line limit: after 6 s a 0.5 s
+pause also ends a line (the first in-person soak found quick back-and-forth
+running lines to the 45 s cap: p95 49 s). `stenivo-speakers-check`: two
+different voices 99 % of words and 26/27 turn changes; three voices 98 %; two
+near-identical robotic voices 99 % when the user gives the count
+([docs/voice-separation.md](docs/voice-separation.md)). `stenivo-soak --mode
+in_person`, 1 h: CPU 27.7 %, memory +6 MB, 0 errors, two speakers, final-line
+latency median 1.65 s, p95 5.24 s — inside the 6 s soak budget but **not** the
+≤ 2.5 s target above: a split line's first part is saved when the whole line
+ends ([docs/soak-test.md](docs/soak-test.md)).
+Tests: 380 backend (+3 slow incl. the real voice model), 76 frontend, 3 e2e.
+The 5.24 s p95 was accepted for M9 by the user on 2026-12-07 instead of
+the 2.5 s target. Not done here: a real in-person test by the user.
+
 ## 4. Phase 1.5 (after Phase 1 sign-off)
 - Swift Core Audio process-tap helper (`native/`), `TapHelperSource`, removes BlackHole requirement.
 - Cloud STT provider if not done in M3b.
@@ -323,3 +396,5 @@ MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile compa
 | 2026-12-04 | PR #7 merged. M7 (history, meeting detail, people and speakers, settings, retention, templates) implemented and checked in the browser and Playwright. |
 | 2026-12-04 | PR #8 merged. M8 (soak test, interim CPU cap, sleep/wake, desktop window and app bundle, accessibility, error copy) implemented; 3-hour soak run. |
 | 2026-12-05 | M8: after a real-conversation test, Whisper `small` + beam search on the Apple GPU became the default; repetition-loop stalls fixed; 3-hour soak passed (CPU 24 %, p95 1.6 s). |
+| 2026-12-07 | PR #9 merged. M9 (in-person voice separation) planned; D10–D12 approved with the recommended options. |
+| 2026-12-07 | M9 built: voice separation (sherpa-onnx CAM++), turn splitting, end-of-meeting re-grouping, People merge, UI. Segmenter soft line limit after the first in-person soak failed on latency; second 1 h soak passes its budgets (p95 5.24 s, above the 2.5 s M9 target; accepted by the user). Awaiting the user's in-person test. |

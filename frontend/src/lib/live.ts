@@ -90,6 +90,8 @@ export type LiveEvent =
   | { type: 'notes.updated'; seq: number; notes: NotesView }
   | { type: 'notes.status'; seq: number; status: NotesStatus }
   | { type: 'ping'; seq: number }
+  /** Speaker labels settled at the end of an in-person meeting: re-read the transcript. */
+  | { type: 'transcript.relabelled'; seq: number }
   | { type: 'resync' }
 
 export const GAP_TEXT = '[Transcription unavailable for this part]'
@@ -170,6 +172,7 @@ export function reduceLive(state: LiveState, event: LiveEvent, now: number): Liv
 
   switch (event.type) {
     case 'ping':
+    case 'transcript.relabelled':
       return next
     case 'session.state':
       return fromSnapshot(next, event.snapshot, now)

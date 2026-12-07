@@ -18,8 +18,10 @@ the conversation. No bot joins your call.
 - Device selection, live level meters, start / pause / resume / stop,
   recording timer and a persistent recording indicator.
 - Real-time transcription with interim and final text, timestamps, and
-  source-based speaker labels ("Me" / "Others"); generic labels when identity
-  is unknown — Stenivo never guesses names.
+  source-based speaker labels ("Me" / "Others"); in person, each voice gets
+  its own label (Speaker 1, Speaker 2, …) from a small voice model on this
+  Mac ([docs/voice-separation.md](docs/voice-separation.md)). Stenivo never
+  guesses names: you match labels to people.
 - Incremental AI notes: executive summary, discussion points, decisions,
   action items (owner/due only when explicitly stated), open questions, risks,
   follow-ups — each linked to the transcript lines that support it.
@@ -177,10 +179,11 @@ development are documented in [.env.example](.env.example).
 | Whisper runs on | Apple GPU on Apple silicon, else the CPU (`STENIVO_WHISPER_DEVICE=cpu` to force the CPU; on Intel Macs choose the Base model in Settings) |
 | Whisper beam size | 5 for final lines (`STENIVO_WHISPER_BEAM_SIZE=1` is faster, less accurate) |
 | Whisper CPU threads | automatic (`STENIVO_WHISPER_THREADS=2` is gentler on older Macs, a little slower) |
+| Tell voices apart in person | on (Settings > Transcription; needs the 30 MB voice model, downloaded once) |
 
 Past meetings are under **Meeting History**: search them, open one to read the
-summary, transcript and notes, match speaker labels to participants, export
-or delete it.
+summary, transcript and notes, match speaker labels to participants (or mark
+two labels as the same person), export or delete it.
 
 ## Development
 

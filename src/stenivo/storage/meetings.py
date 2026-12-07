@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import Float, String, delete, func, literal, select, text
+from sqlalchemy import Float, String, delete, func, literal, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
 
@@ -28,6 +28,7 @@ from stenivo.domain.meeting import (
     SortOrder,
     Speaker,
     SpeakerAssignmentIn,
+    SpeakerMerge,
     TranscriptPage,
     TranscriptSegmentOut,
 )
@@ -232,7 +233,8 @@ class MeetingRepository:
                         m.TranscriptSegment.provider != GAP_PROVIDER,
                     )
                     .group_by(m.TranscriptSegment.source, m.TranscriptSegment.speaker_label)
-                    .order_by(m.TranscriptSegment.source, m.TranscriptSegment.speaker_label)
+                    # In order of first appearance: "Speaker 10" after "Speaker 2".
+                    .order_by(m.TranscriptSegment.source, func.min(m.TranscriptSegment.start_ms))
                 )
             ).all()
             assigned = {
@@ -283,6 +285,63 @@ class MeetingRepository:
         logger.info(
             "Speakers matched", extra={"meeting_id": meeting_id, "changes": len(assignments)}
         )
+        return await self.speakers(meeting_id)
+
+    async def merge_speakers(self, meeting_id: str, merge: SpeakerMerge) -> list[Speaker]:
+        """Relabel one speaker's lines as another's (voice separation got it wrong).
+
+        The merged label's participant match carries over if the kept label has none.
+        """
+        if merge.from_label == merge.into_label:
+            raise InvalidReferenceError("Choose two different speakers to merge.")
+        async with self._db.session() as session, session.begin():
+            meeting = await _load(session, meeting_id)
+            if meeting.status in (
+                MeetingStatus.RECORDING,
+                MeetingStatus.PAUSED,
+                MeetingStatus.FINALIZING,
+            ):
+                raise ConflictError(
+                    "Merge speakers once the meeting has stopped and been summarised."
+                )
+            segments = m.TranscriptSegment
+            moved = await session.execute(
+                update(segments)
+                .where(
+                    segments.meeting_id == meeting_id,
+                    segments.source == merge.source,
+                    segments.speaker_label == merge.from_label,
+                )
+                .values(speaker_label=merge.into_label)
+            )
+            if not moved.rowcount:  # pyright: ignore
+                raise InvalidReferenceError(f"No lines are labelled {merge.from_label}.")
+            assignments = {
+                a.speaker_label: a
+                for a in await session.scalars(
+                    select(m.SpeakerAssignment).where(
+                        m.SpeakerAssignment.meeting_id == meeting_id,
+                        m.SpeakerAssignment.source == merge.source,
+                        m.SpeakerAssignment.speaker_label.in_([merge.from_label, merge.into_label]),
+                    )
+                )
+            }
+            old = assignments.get(merge.from_label)
+            if old is not None:
+                participant_id = old.participant_id
+                await session.delete(old)
+                await session.flush()
+                if merge.into_label not in assignments:
+                    session.add(
+                        m.SpeakerAssignment(
+                            meeting_id=meeting_id,
+                            source=merge.source,
+                            speaker_label=merge.into_label,
+                            participant_id=participant_id,
+                        )
+                    )
+            meeting.updated_at = datetime.now(UTC)
+        logger.info("Speakers merged", extra={"meeting_id": meeting_id})
         return await self.speakers(meeting_id)
 
     # ---------------------------------------------------------------- delete

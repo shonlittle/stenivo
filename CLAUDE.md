@@ -68,6 +68,8 @@ uv run stenivo-soak --hours 3 --stt local    # soak test: memory, CPU, latency v
 uv run stenivo-audio-check --list            # input devices
 uv run stenivo-audio-check --mode virtual    # try capture: levels + utterance timings
 uv run stenivo-transcribe-check --prepare    # download Whisper once, then live transcription
+uv run stenivo-speakers-check                # voice separation accuracy on a synthetic conversation
+uv run stenivo-soak --hours 1 --stt local --mode in_person   # soak with voice separation
 cd frontend && npm run e2e                   # Playwright: real backend, synthetic audio, installed Chrome
 STENIVO_AUDIO_BACKEND=synthetic STENIVO_STT_PROVIDER=fake STENIVO_LLM_PROVIDER=fake scripts/dev.sh  # demo: no mics, model or key
 uv run pytest             # unit + integration (no network)

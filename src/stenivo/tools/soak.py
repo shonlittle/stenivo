@@ -81,6 +81,8 @@ class SoakResult:
     stt: str
     duration_s: float
     audio: str = "synthetic"
+    mode: str = "virtual"
+    speakers: list[str] = field(default_factory=list[str])  # labels on final lines
     samples: list[Sample] = field(default_factory=list[Sample])
     latencies_s: list[float] = field(default_factory=list[float])
     segments: int = 0
@@ -173,10 +175,12 @@ def render_report(result: SoakResult, checks: list[Check]) -> str:
         "# Stenivo soak test",
         "",
         f"- Duration: {result.duration_s / 3600:.2f} h recording, transcriber `{result.stt}`, "
-        f"{result.audio} audio, demo notes provider",
+        f"{result.audio} audio, {result.mode.replace('_', '-')} meeting, demo notes provider",
         f"- Transcript lines: {result.segments}; notes updates: {result.notes_updates}; "
         f"WebSocket reconnects: {result.reconnects}",
     ]
+    if result.mode == "in_person":
+        lines.append(f"- Speaker labels: {', '.join(result.speakers) or 'none'}")
     if rss:
         lines.append(
             f"- Server memory (RSS): start {rss[0]:.0f} MB, max {max(rss):.0f} MB, "
@@ -198,9 +202,14 @@ def render_report(result: SoakResult, checks: list[Check]) -> str:
 # ------------------------------------------------------------------- runner
 
 
-def make_speech_clips(folder: Path) -> Path:
+IN_PERSON_VOICES = {"system": "Samantha", "mic": "Daniel"}
+
+
+def make_speech_clips(folder: Path, *, in_person: bool = False) -> Path:
     """Two looping clips that take turns: the call audio speaks, then the mic.
 
+    In person, both voices (two different ``say`` voices) take turns on the
+    microphone and the call audio stays silent.
     Uses macOS ``say``; returns the folder holding ``mic.wav`` and ``system.wav``.
     """
     folder.mkdir(parents=True, exist_ok=True)
@@ -210,13 +219,23 @@ def make_speech_clips(folder: Path) -> Path:
         for kind in ("system", "mic"):
             aiff = folder / f"{kind}-{index}.aiff"
             subprocess.run(  # noqa: S603 - fixed executable, our own text
-                ["/usr/bin/say", "-o", str(aiff), SCRIPT[kind][index]], check=True
+                [
+                    "/usr/bin/say",
+                    *(["-v", IN_PERSON_VOICES[kind]] if in_person else []),
+                    "-o",
+                    str(aiff),
+                    SCRIPT[kind][index],
+                ],
+                check=True,
             )
             turns.append((kind, np.concatenate([load_samples(aiff) * 0.6, gap])))
             aiff.unlink()
     for kind in ("system", "mic"):
         track = np.concatenate(
-            [audio if who == kind else np.zeros_like(audio) for who, audio in turns]
+            [
+                audio if (kind == "mic" if in_person else who == kind) else np.zeros_like(audio)
+                for who, audio in turns
+            ]
         )
         soundfile.write(folder / f"{kind}.wav", track, SAMPLE_RATE, subtype="PCM_16")
     return folder
@@ -282,6 +301,8 @@ async def _listen(
                     kind = event.get("type")
                     if kind == "transcript.final" and started:
                         result.segments += 1
+                        if event["speaker_label"] not in result.speakers:
+                            result.speakers.append(event["speaker_label"])
                         recorded_s = time.monotonic() - started[0]
                         result.latencies_s.append(max(0.0, recorded_s - event["end_ms"] / 1000))
                     elif kind == "notes.updated":
@@ -300,6 +321,7 @@ async def run_soak(
     data_dir: Path,
     speech: bool,
     extra_env: dict[str, str] | None = None,
+    mode: str = "virtual",
 ) -> SoakResult:
     port = _free_port()
     token = secrets.token_urlsafe(32)
@@ -317,7 +339,8 @@ async def run_soak(
     env.pop("ANTHROPIC_API_KEY", None)
     env.update(extra_env or {})
     if speech:
-        env["STENIVO_SYNTHETIC_AUDIO_DIR"] = str(make_speech_clips(data_dir / "clips"))
+        clips = make_speech_clips(data_dir / "clips", in_person=mode == "in_person")
+        env["STENIVO_SYNTHETIC_AUDIO_DIR"] = str(clips)
     if stt == "local":
         models = default_data_dir() / "models"
         if not models.exists():
@@ -325,7 +348,7 @@ async def run_soak(
         (data_dir / "models").symlink_to(models)
 
     result = SoakResult(
-        stt=stt, duration_s=duration_s, audio="text-to-speech" if speech else "tone"
+        stt=stt, duration_s=duration_s, audio="text-to-speech" if speech else "tone", mode=mode
     )
     server = _start_server(env)
     headers = {"Authorization": f"Bearer {token}"}
@@ -334,7 +357,7 @@ async def run_soak(
         async with httpx.AsyncClient(base_url=base, headers=headers, timeout=30) as client:
             await _wait_ready(client, server)
             meeting = (
-                await client.post("/api/meetings", json={"title": "Soak test", "mode": "virtual"})
+                await client.post("/api/meetings", json={"title": "Soak test", "mode": mode})
             ).json()
             meeting_id = meeting["id"]
             stop = asyncio.Event()
@@ -425,6 +448,12 @@ def main(argv: list[str] | None = None) -> int:
         metavar="STENIVO_NAME=VALUE",
         help="extra server setting for experiments, e.g. STENIVO_INTERIM_INTERVAL_SECONDS=0",
     )
+    parser.add_argument(
+        "--mode",
+        choices=["virtual", "in_person"],
+        default="virtual",
+        help="in_person: two voices on the microphone, with voice separation",
+    )
     parser.add_argument("--keep-data", action="store_true")
     args = parser.parse_args(argv)
 
@@ -438,6 +467,7 @@ def main(argv: list[str] | None = None) -> int:
                 data_dir=data_dir,
                 speech=(args.audio or ("speech" if args.stt == "local" else "tones")) == "speech",
                 extra_env=dict(item.split("=", 1) for item in args.set),
+                mode=args.mode,
             )
         )
     finally:

@@ -25,6 +25,11 @@ class SegmenterConfig:
     min_utterance_seconds: float = 0.8
     max_utterance_seconds: float = 45.0
     preroll_seconds: float = 0.2
+    # Once a line is this long, a shorter pause also ends it: in a quick
+    # back-and-forth nobody pauses 1.2 s, and lines otherwise ran to the
+    # 45 s cap before any final text appeared (M9 in-person soak test).
+    soft_max_utterance_seconds: float = 6.0
+    soft_silence_seconds: float = 0.5
 
 
 class UtteranceSegmenter:
@@ -38,6 +43,8 @@ class UtteranceSegmenter:
         self._min_samples = int(cfg.min_utterance_seconds * SAMPLE_RATE)
         self._max_samples = int(cfg.max_utterance_seconds * SAMPLE_RATE)
         self._preroll_samples = int(cfg.preroll_seconds * SAMPLE_RATE)
+        self._soft_max_samples = int(cfg.soft_max_utterance_seconds * SAMPLE_RATE)
+        self._soft_silence = int(cfg.soft_silence_seconds * SAMPLE_RATE)
         self._preroll: deque[tuple[int, Samples]] = deque()
         self._preroll_len = 0
         self._reset()
@@ -74,7 +81,12 @@ class UtteranceSegmenter:
         self._buffered += len(chunk)
         self._silence = self._silence + len(chunk) if is_silent else 0
 
-        if self._silence >= self._silence_limit or self._buffered >= self._max_samples:
+        long_line = self._buffered - self._silence >= self._soft_max_samples
+        if (
+            self._silence >= self._silence_limit
+            or self._buffered >= self._max_samples
+            or (long_line and self._silence >= self._soft_silence)
+        ):
             return self.flush()
         return None
 

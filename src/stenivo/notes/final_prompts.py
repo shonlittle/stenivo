@@ -16,7 +16,7 @@ from stenivo.notes.prompts import escape_data, notes_state_json, segment_line
 from stenivo.notes.schemas import ChunkDigest
 from stenivo.notes.validate import SegmentRef
 
-FINAL_PROMPT_VERSION = "final-v1"
+FINAL_PROMPT_VERSION = "final-v2"
 
 _UNTRUSTED = """\
 # Untrusted content
@@ -55,7 +55,8 @@ wrong, merge duplicates, and write an executive summary.
 - The user's own notes are context only (for example, how names are spelled).
   Never copy them into the notes and never cite them as evidence.
 - Write each item as one short, specific sentence in the meeting's language.
-  Speakers are labelled by audio source ("Me", "Others") unless names are known.
+  Speakers are labelled by audio source ("Me", "Others") or, in person, by voice
+  ("Speaker 1", "Speaker 2"), unless names are known.
 - executive_summary: {summary_guidance} At most 250 words, in plain prose,
   based only on the transcript.
 

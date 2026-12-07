@@ -83,6 +83,13 @@ export function useLiveMeeting(meetingId: string) {
           socket?.close()
           return
         }
+        if (event.type === 'transcript.relabelled') {
+          getTranscriptAfter(meetingId, 0)
+            .then((page) => {
+              if (!disposed) dispatch({ kind: 'segments', segments: page.items })
+            })
+            .catch(() => undefined) // the next hello resyncs anyway
+        }
         dispatch({ kind: 'event', event })
       }
       socket.onclose = () => {

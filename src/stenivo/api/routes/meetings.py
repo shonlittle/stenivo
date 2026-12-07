@@ -17,6 +17,7 @@ from stenivo.domain.meeting import (
     MeetingQuery,
     MeetingUpdate,
     Speaker,
+    SpeakerMerge,
     SpeakersUpdate,
     TranscriptPage,
 )
@@ -88,3 +89,10 @@ async def set_speakers(
     services: ServicesDep, meeting_id: str, body: SpeakersUpdate
 ) -> list[Speaker]:
     return await services.meetings.set_speakers(meeting_id, body.assignments)
+
+
+@router.post("/{meeting_id}/speakers/merge")
+async def merge_speakers(
+    services: ServicesDep, meeting_id: str, body: SpeakerMerge
+) -> list[Speaker]:
+    return await services.meetings.merge_speakers(meeting_id, body)

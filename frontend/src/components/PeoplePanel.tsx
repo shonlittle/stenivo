@@ -2,7 +2,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, X } from 'lucide-react'
 import { useState } from 'react'
 
-import { getSpeakers, setSpeaker, updateParticipants } from '../lib/meetings'
+import { ConfirmDialog } from './ConfirmDialog'
+
+import { getSpeakers, mergeSpeakers, setSpeaker, updateParticipants } from '../lib/meetings'
 import type { MeetingDetail, Participant, ParticipantEdit, Speaker } from '../lib/types'
 
 const field = 'min-w-0 rounded-md border border-border bg-surface px-2 py-1 text-sm'
@@ -140,6 +142,8 @@ function ParticipantsEditor({ meeting, onChanged }: Props) {
 function SpeakerMatches({ meeting, onChanged }: Props) {
   const client = useQueryClient()
   const [error, setError] = useState<string | null>(null)
+  const [merge, setMerge] = useState<{ from: Speaker; into: string } | null>(null)
+  const [merging, setMerging] = useState(false)
   const speakers = useQuery({
     queryKey: ['speakers', meeting.id],
     queryFn: () => getSpeakers(meeting.id),
@@ -160,14 +164,35 @@ function SpeakerMatches({ meeting, onChanged }: Props) {
     }
   }
 
+  const confirmMerge = async () => {
+    if (!merge) return
+    setMerging(true)
+    setError(null)
+    try {
+      const updated = await mergeSpeakers(meeting.id, {
+        source: merge.from.source,
+        from_label: merge.from.speaker_label,
+        into_label: merge.into,
+      })
+      client.setQueryData(['speakers', meeting.id], updated)
+      onChanged?.()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setMerging(false)
+      setMerge(null)
+    }
+  }
+
   return (
     <section aria-labelledby="speakers-title">
       <h2 id="speakers-title" className="text-sm font-semibold">
         Speakers
       </h2>
       <p className="mt-0.5 text-xs text-muted">
-        Stenivo labels speech by where it came from. Say who each label is and the transcript and
-        exports use their name.
+        Stenivo labels speech by where it came from and, in person, by voice. Say who each label is
+        and the transcript and exports use their name. If one person got two labels, mark them as
+        the same person.
       </p>
       {speakers.data?.length === 0 && (
         <p className="mt-2 text-sm text-muted">No one has spoken yet.</p>
@@ -198,14 +223,65 @@ function SpeakerMatches({ meeting, onChanged }: Props) {
                 </option>
               ))}
             </select>
+            <SameAs
+              speaker={s}
+              all={speakers.data}
+              onPick={(into) => setMerge({ from: s, into })}
+            />
           </li>
         ))}
       </ul>
+      <ConfirmDialog
+        open={merge !== null}
+        title="Same person?"
+        confirmLabel="Merge"
+        busy={merging}
+        onConfirm={() => void confirmMerge()}
+        onCancel={() => setMerge(null)}
+      >
+        {merge && (
+          <p>
+            Every line labelled <strong>{merge.from.speaker_label}</strong> becomes{' '}
+            <strong>{merge.into}</strong>. This can&apos;t be undone.
+          </p>
+        )}
+      </ConfirmDialog>
       {(error || speakers.isError) && (
         <p role="alert" className="mt-2 text-xs text-recording">
           {error ?? speakers.error?.message}
         </p>
       )}
     </section>
+  )
+}
+
+/** "Same person as…": offered when another label came from the same source. */
+function SameAs({
+  speaker,
+  all,
+  onPick,
+}: {
+  speaker: Speaker
+  all: Speaker[]
+  onPick: (into: string) => void
+}) {
+  const others = all.filter(
+    (o) => o.source === speaker.source && o.speaker_label !== speaker.speaker_label,
+  )
+  if (others.length === 0) return null
+  return (
+    <select
+      aria-label={`${speaker.speaker_label} is the same person as`}
+      className={`${field} text-muted`}
+      value=""
+      onChange={(e) => e.target.value && onPick(e.target.value)}
+    >
+      <option value="">Same person as…</option>
+      {others.map((o) => (
+        <option key={o.speaker_label} value={o.speaker_label}>
+          {o.speaker_label}
+        </option>
+      ))}
+    </select>
   )
 }

@@ -167,3 +167,23 @@ def test_looping_synthetic_source_never_loses_samples_at_the_seam() -> None:
     samples = np.concatenate([b.samples for b in blocks if b is not None])
     assert all(b is not None and len(b.samples) == 1024 for b in blocks)
     assert np.array_equal(samples, np.resize(cycle, len(samples)))  # seamless loop
+
+
+def test_a_long_line_ends_at_a_shorter_pause() -> None:
+    """Quick back-and-forth: 0.6 s pauses never reach the 1.2 s limit."""
+    cfg = SegmenterConfig(
+        silence_seconds=1.2, soft_max_utterance_seconds=4.0, soft_silence_seconds=0.5
+    )
+    turns = [tone(1.5), silence(0.6)] * 6
+    lines = run(UtteranceSegmenter(AudioSource.MIC, cfg), np.concatenate([*turns, silence(1.5)]))
+    assert len(lines) == 2  # 3 turns (5.7 s) each
+    for line in lines:  # each ends at the first short pause after 4 s of speech
+        assert 4.0 <= line.duration_ms / 1000 <= 6.5
+
+
+def test_short_pauses_inside_a_short_line_keep_it_whole() -> None:
+    cfg = SegmenterConfig(
+        silence_seconds=1.2, soft_max_utterance_seconds=6.0, soft_silence_seconds=0.5
+    )
+    audio = np.concatenate([tone(1.5), silence(0.6), tone(1.5), silence(1.5)])
+    assert len(run(UtteranceSegmenter(AudioSource.MIC, cfg), audio)) == 1

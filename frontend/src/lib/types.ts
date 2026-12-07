@@ -127,6 +127,8 @@ export interface ModelStatus {
 export interface StartRequest {
   mic_device?: string
   system_device?: string
+  /** In person: how many people will talk, if the user says (helps tell voices apart). */
+  expected_speakers?: number
 }
 
 export type NoteKind =
@@ -247,6 +249,8 @@ export interface UserSettings {
   echo_gate_seconds: number
   stt_provider: 'local' | 'cloud' | 'fake'
   whisper_model: 'tiny' | 'base' | 'small' | 'medium' | 'large-v3'
+  /** In-person meetings: label each voice (Speaker 1, Speaker 2, …). */
+  voice_separation: boolean
   llm_provider: 'anthropic' | 'fake'
   incremental_model: string
   final_model: string

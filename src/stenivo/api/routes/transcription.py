@@ -46,3 +46,29 @@ async def prepare_model(services: ServicesDep) -> ModelStatus:
         task.add_done_callback(_tasks.discard)
         await asyncio.sleep(0)
     return await asyncio.to_thread(services.whisper.status)
+
+
+@router.get("/voices")
+async def voice_model_status(services: ServicesDep) -> ModelStatus:
+    """The voice model that tells people apart in in-person meetings."""
+    return await asyncio.to_thread(services.voices.status)
+
+
+@router.post("/voices/prepare", status_code=status.HTTP_202_ACCEPTED)
+async def prepare_voice_model(services: ServicesDep) -> ModelStatus:
+    """Download (first time only, ~30 MB, checksum-verified) and load the voice model.
+
+    The only call that fetches it from the internet; poll GET for progress.
+    """
+
+    async def run() -> None:
+        with contextlib.suppress(ModelNotReadyError):
+            await asyncio.to_thread(services.voices.prepare)
+
+    current = await asyncio.to_thread(services.voices.status)
+    if current.state not in ("ready", "downloading", "loading"):
+        task = asyncio.create_task(run())
+        _tasks.add(task)
+        task.add_done_callback(_tasks.discard)
+        await asyncio.sleep(0)
+    return await asyncio.to_thread(services.voices.status)

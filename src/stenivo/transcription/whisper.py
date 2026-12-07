@@ -26,6 +26,7 @@ from stenivo.transcription.base import (
     ResultSegment,
     TranscriptionError,
     TranscriptionResult,
+    Word,
 )
 
 logger = logging.getLogger(__name__)
@@ -223,6 +224,7 @@ class WhisperTranscriber:
         language: str,
         prompt: str | None = None,
         interim: bool = False,
+        word_timestamps: bool = False,
     ) -> TranscriptionResult:
         model = self._model
         started = time.monotonic()
@@ -241,6 +243,7 @@ class WhisperTranscriber:
                 condition_on_previous_text=False,  # each utterance stands alone
                 vad_filter=False,  # we already segment on silence
                 without_timestamps=False,
+                word_timestamps=word_timestamps,
             )
             parsed = [
                 ResultSegment(
@@ -249,6 +252,9 @@ class WhisperTranscriber:
                     text=s.text,
                     no_speech_prob=s.no_speech_prob,
                     avg_logprob=s.avg_logprob,
+                    words=tuple(
+                        Word(w.start, w.end, w.word) for w in getattr(s, "words", None) or ()
+                    ),
                 )
                 for s in segments  # generator: decoding happens here
             ]
