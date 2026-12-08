@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException
 from stenivo.api.deps import ServicesDep
 from stenivo.audio.backend import BackendError
 from stenivo.audio.devices import DeviceList, list_devices
+from stenivo.audio.tap import THIS_MAC, tap_enabled
 
 router = APIRouter(prefix="/api/devices", tags=["devices"])
 
@@ -21,11 +22,12 @@ async def get_devices(services: ServicesDep, refresh: bool = False) -> DeviceLis
     """
     hint = (await services.settings.get()).values.system_device_hint
     backend = services.audio_backend
+    tap = THIS_MAC if tap_enabled(services.env) else None
 
     def scan() -> DeviceList:
         if refresh:
             backend.reinitialize()
-        return list_devices(backend, hint)
+        return list_devices(backend, hint, tap=tap)
 
     try:
         return await asyncio.to_thread(scan)

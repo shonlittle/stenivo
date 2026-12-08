@@ -226,3 +226,20 @@ def test_partials_off_by_default() -> None:
     h.source.push(np.concatenate([tone(3.0), silence(1.2)]))
     h.run()
     assert not any(isinstance(e, PartialEvent) for e in h.events)
+
+
+def test_system_watchdog_uses_the_sources_help_and_permission_warning() -> None:
+    h = Harness(AudioSource.SYSTEM)
+    h.source.routing_help = "Check the meeting app."  # type: ignore[attr-defined]
+    h.source.permission_help = "Allow Stenivo."  # type: ignore[attr-defined]
+    h.source.permission_suspect = True  # type: ignore[attr-defined]
+    h.source.push(silence(21.0))
+    h.run()
+    messages = {e.code: e.message for e in h.events if isinstance(e, WarningEvent)}
+    assert messages["system_audio_permission"] == "Allow Stenivo."
+    assert messages["no_system_audio"].endswith("Check the meeting app.")
+
+    h.source.permission_suspect = False  # type: ignore[attr-defined]
+    h.source.push(tone(1.0))
+    h.run()
+    assert ("system_audio_permission", False) in h.warnings()

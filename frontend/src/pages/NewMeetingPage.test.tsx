@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, expect, it } from 'vitest'
@@ -63,6 +63,29 @@ describe('NewMeetingPage', () => {
     })
     const start = calls.find((c) => c.url.endsWith('/session/start'))
     expect(start?.body).toEqual({ mic_device: 'Built-in Mic', system_device: 'BlackHole 2ch' })
+  })
+
+  it('records call audio from This Mac when BlackHole is not needed', async () => {
+    const { calls } = mockApi({
+      'GET /info': APP_INFO,
+      'GET /devices': { ...DEVICES, suggested_system: 'This Mac', system_tap: 'This Mac' },
+      'GET /transcription': READY,
+      'POST /meetings': { id: 'm1' },
+      'POST /meetings/m1/session/start': { status: 'recording' },
+    })
+    renderPage()
+    expect(
+      await screen.findByDisplayValue('This Mac — no BlackHole needed (recommended)'),
+    ).toBeInTheDocument()
+    const system = within(screen.getByLabelText('System audio'))
+    expect(system.getByRole('option', { name: 'BlackHole 2ch' })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Start recording' }))
+    await userEvent.click(screen.getByLabelText(/participants know/i))
+    await userEvent.click(screen.getAllByRole('button', { name: 'Start recording' }).at(-1)!)
+    await screen.findByText('live page')
+    const start = calls.find((c) => c.url.endsWith('/session/start'))
+    expect(start?.body).toEqual({ mic_device: 'Built-in Mic', system_device: 'This Mac' })
   })
 
   it('asks only for the devices the mode needs', async () => {

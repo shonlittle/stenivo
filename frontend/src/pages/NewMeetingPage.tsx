@@ -44,6 +44,7 @@ export function NewMeetingPage() {
 
   const mic = micChoice ?? devices.data?.default_mic ?? ''
   const system = systemChoice ?? devices.data?.suggested_system ?? ''
+  const tap = devices.data?.system_tap ?? null
 
   const needsMic = mode !== 'system_only'
   const needsSystem = mode !== 'in_person'
@@ -150,10 +151,11 @@ export function NewMeetingPage() {
               <span className="text-sm font-medium">System audio</span>
               <select className={field} value={system} onChange={(e) => setSystem(e.target.value)}>
                 <option value="">Choose…</option>
+                {tap && <option value={tap}>{tap} — no BlackHole needed (recommended)</option>}
                 {deviceOptions.map((d) => (
                   <option key={d.index} value={d.name}>
                     {d.name}
-                    {d.suggested_for_system ? ' (recommended)' : ''}
+                    {d.suggested_for_system && !tap ? ' (recommended)' : ''}
                   </option>
                 ))}
               </select>
@@ -165,7 +167,7 @@ export function NewMeetingPage() {
             {devices.isError
               ? `Could not list devices: ${devices.error.message}`
               : needsSystem && !devices.data?.suggested_system
-                ? 'System audio needs BlackHole — see the README.'
+                ? 'System audio needs macOS 14.4 or later, or BlackHole — see the README.'
                 : ''}
           </span>
           <button

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -57,6 +58,7 @@ def settings(tmp_path: Path, frontend_dist: Path) -> Settings:
         session_token=TEST_TOKEN,  # pyright: ignore[reportArgumentType]
         secret_store="memory",
         prevent_sleep=False,  # don't change the developer's power settings
+        tap_helper=tmp_path / "no-tap-helper",  # tests never record this Mac's audio
     )
 
 
@@ -88,3 +90,15 @@ async def client(
 @pytest.fixture
 def auth() -> dict[str, str]:
     return {"Authorization": f"Bearer {TEST_TOKEN}"}
+
+
+@pytest.fixture
+def fake_tap_helper(tmp_path: Path) -> Path:
+    """An executable that speaks the stenivo-tap protocol (tests/fake_tap_helper.py)."""
+    script = Path(__file__).parent / "fake_tap_helper.py"
+    helper = tmp_path / "stenivo-tap"
+    helper.write_text(
+        f"#!{sys.executable}\nimport runpy\nrunpy.run_path({str(script)!r}, run_name='__main__')\n"
+    )
+    helper.chmod(0o755)
+    return helper

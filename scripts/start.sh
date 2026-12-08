@@ -7,4 +7,5 @@ if [[ ! -f frontend/dist/index.html || -n "$(find frontend/src frontend/index.ht
   (cd frontend && npm run build)
 fi
 
+scripts/build-tap.sh
 exec uv run stenivo

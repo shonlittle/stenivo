@@ -48,9 +48,9 @@ Recording laws differ by jurisdiction. Tell participants when you record.
 - macOS 14+ on Apple Silicon (Intel likely works; untested)
 - Python 3.12 and [uv](https://docs.astral.sh/uv/) (`brew install uv`)
 - Node.js 20+
-- [BlackHole 2ch](https://existential.audio/blackhole/) for system-audio capture
-  (`brew install blackhole-2ch`) — a native capture helper that removes this
-  requirement is planned (Phase 1.5)
+- For call audio: macOS 14.4+ with Xcode or the Command Line Tools (Swift
+  builds the small capture helper), **or** [BlackHole 2ch](https://existential.audio/blackhole/)
+  (`brew install blackhole-2ch`) on older macOS
 - An Anthropic API key for AI notes (transcription works offline)
 
 ## Installation
@@ -100,7 +100,22 @@ Enter your Anthropic API key under **Settings ▸ AI notes**. It is stored in
 the macOS Keychain and never shown again. `ANTHROPIC_API_KEY` in a local
 `.env` (see `.env.example`) also works and takes precedence.
 
-### System audio setup (BlackHole)
+### System audio (call audio)
+
+On macOS 14.4 or later Stenivo records what your Mac plays directly: choose
+**This Mac** under *System audio* (it is the default). `scripts/setup.sh`
+builds the helper that does this (`native/stenivo-tap`, needs Swift); nothing
+else to install, and your volume keys keep working. Stenivo's own sounds are
+left out.
+
+The first recording asks for **System Audio Recording** permission. With
+**Stenivo.app** the request names Stenivo; with `start.sh`, `dev.sh` or
+`uv run stenivo-app` it belongs to your terminal or IDE. If you said no, or
+Stenivo hears only silence while another app plays sound, it shows a banner:
+allow it in **System Settings ▸ Privacy & Security ▸ Screen & System Audio
+Recording** (*System Audio Recording Only*), then stop and start the recording.
+
+#### BlackHole (macOS before 14.4, or as a fallback)
 
 1. Open **Audio MIDI Setup** (`/Applications/Utilities`).
 2. Click **+** ▸ **Create Multi-Output Device**; tick your speakers/headphones
@@ -108,7 +123,7 @@ the macOS Keychain and never shown again. `ANTHROPIC_API_KEY` in a local
 3. Right-click it ▸ **Use This Device For Sound Output**.
 4. In your meeting app set the speaker to *Same as System*.
 5. In Stenivo choose **BlackHole 2ch** as the system-audio device (auto-selected
-   when present).
+   when **This Mac** isn't available).
 
 If Stenivo hears no system audio for 20 seconds after you start, it shows a
 banner explaining what to check.
@@ -179,6 +194,7 @@ development are documented in [.env.example](.env.example).
 | Whisper runs on | Apple GPU on Apple silicon, else the CPU (`STENIVO_WHISPER_DEVICE=cpu` to force the CPU; on Intel Macs choose the Base model in Settings) |
 | Whisper beam size | 5 for final lines (`STENIVO_WHISPER_BEAM_SIZE=1` is faster, less accurate) |
 | Whisper CPU threads | automatic (`STENIVO_WHISPER_THREADS=2` is gentler on older Macs, a little slower) |
+| Call audio | **This Mac** on macOS 14.4+ (`STENIVO_SYSTEM_AUDIO_TAP=false` to use BlackHole only) |
 | Tell voices apart in person | on (Settings > Transcription; needs the 30 MB voice model, downloaded once) |
 
 Past meetings are under **Meeting History**: search them, open one to read the

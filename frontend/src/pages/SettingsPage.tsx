@@ -362,9 +362,13 @@ function Devices({ values, locked, save }: FieldProps) {
     queryKey: ['devices', refresh],
     queryFn: () => getDevices(refresh > 0),
   })
+  const tap = devices.data?.system_tap ?? null
   const names = devices.data?.devices.map((d) => d.name) ?? []
   const options = (current: string | null) =>
     current && !names.includes(current) ? [...names, current] : names
+  const systemNames = tap ? [tap, ...names] : names
+  const systemOptions = (current: string | null) =>
+    current && !systemNames.includes(current) ? [...systemNames, current] : systemNames
 
   return (
     <>
@@ -393,10 +397,14 @@ function Devices({ values, locked, save }: FieldProps) {
             onChange={(e) => void save({ system_device_name: e.target.value || null })}
           >
             <option value="">Detect automatically</option>
-            {options(values.system_device_name).map((name) => (
+            {systemOptions(values.system_device_name).map((name) => (
               <option key={name} value={name}>
                 {name}
-                {names.includes(name) ? '' : ' (not connected)'}
+                {name === tap
+                  ? ' — no BlackHole needed'
+                  : systemNames.includes(name)
+                    ? ''
+                    : ' (not connected)'}
               </option>
             ))}
           </select>
@@ -406,9 +414,11 @@ function Devices({ values, locked, save }: FieldProps) {
         <span>
           {devices.isError
             ? `Could not list devices: ${devices.error.message}`
-            : devices.data?.suggested_system
-              ? `Detected system audio: ${devices.data.suggested_system}`
-              : 'No system-audio device found — install BlackHole (see the README).'}
+            : tap
+              ? `Call audio is recorded from ${tap}; macOS asks once for permission.`
+              : devices.data?.suggested_system
+                ? `Detected system audio: ${devices.data.suggested_system}`
+                : 'No system-audio device found — needs macOS 14.4 or later, or BlackHole (see the README).'}
         </span>
         <button
           type="button"

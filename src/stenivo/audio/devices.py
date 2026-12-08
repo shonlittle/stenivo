@@ -24,9 +24,12 @@ class DeviceList(BaseModel):
     devices: list[DeviceInfo]
     default_mic: str | None
     suggested_system: str | None
+    # "This Mac" when system audio can be recorded without BlackHole (M10).
+    system_tap: str | None = None
 
 
-def list_devices(backend: AudioBackend, system_hint: str) -> DeviceList:
+def list_devices(backend: AudioBackend, system_hint: str, *, tap: str | None = None) -> DeviceList:
+    """Input devices; ``tap`` names the no-BlackHole source when it is available."""
     raw = backend.input_devices()
     default_index = backend.default_input_index()
     hint = system_hint.strip().lower()
@@ -45,8 +48,13 @@ def list_devices(backend: AudioBackend, system_hint: str) -> DeviceList:
     if default_mic is not None and any(d.suggested_for_system and d.is_default for d in devices):
         # The default input is the loopback device itself; it is not a mic.
         default_mic = next((d.name for d in devices if not d.suggested_for_system), None)
-    suggested_system = next((d.name for d in devices if d.suggested_for_system), None)
-    return DeviceList(devices=devices, default_mic=default_mic, suggested_system=suggested_system)
+    loopback = next((d.name for d in devices if d.suggested_for_system), None)
+    return DeviceList(
+        devices=devices,
+        default_mic=default_mic,
+        suggested_system=tap or loopback,  # D16: the tap first, BlackHole as fallback
+        system_tap=tap,
+    )
 
 
 def find_device(backend: AudioBackend, name: str) -> RawDevice | None:
