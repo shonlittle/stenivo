@@ -38,6 +38,7 @@ from stenivo.audio.engine import (
 )
 from stenivo.audio.recorder import FlacRecorder
 from stenivo.audio.sources import DeviceSource, Source, SyntheticSource
+from stenivo.audio.tap import THIS_MAC, TapHelperSource, tap_enabled
 from stenivo.audio.types import (
     AudioEvent,
     LevelEvent,
@@ -90,6 +91,11 @@ _CANNOT_START = {
 NO_VOICE_MODEL = (
     "Voices aren't being told apart: the voice model isn't downloaded. "
     "Get it in Settings > Transcription."
+)
+TAP_UNAVAILABLE = (
+    "Recording system audio without BlackHole isn't available here (it needs macOS "
+    "14.4 or later and the stenivo-tap helper from scripts/setup.sh). Using BlackHole "
+    "instead if it is installed; see README > System audio."
 )
 FINALIZE_FAILED = "The summary couldn't be written. Your transcript and notes are saved."
 
@@ -229,7 +235,9 @@ class SessionController:
             mode = RecordingMode(mode_value)
             user = (await self._settings.get()).values
 
-            selection = await asyncio.to_thread(self._resolve_devices, mode, request, user)
+            selection, device_notice = await asyncio.to_thread(
+                self._resolve_devices, mode, request, user
+            )
             transcriber = await self._make_transcriber(user)
             sources = {
                 kind: self._source_factory(kind, selection.for_source(kind) or "")
@@ -241,6 +249,9 @@ class SessionController:
             live_sources = {
                 kind: _SourceLive(device_name=sources[kind].device_name) for kind in sources
             }
+
+            if device_notice and AudioSource.SYSTEM in live_sources:
+                live_sources[AudioSource.SYSTEM].warnings["tap_unavailable"] = device_notice
 
             separator, voice_warning = await self._make_separator(meeting_id, mode, user, request)
             if voice_warning and AudioSource.MIC in live_sources:
@@ -544,23 +555,30 @@ class SessionController:
 
     def _resolve_devices(
         self, mode: RecordingMode, request: StartRequest, user: UserSettings
-    ) -> DeviceSelection:
+    ) -> tuple[DeviceSelection, str | None]:
+        """The devices to record from, and a notice when "This Mac" fell back."""
         if self._env.audio_backend == "synthetic":
-            return DeviceSelection(mic="Synthetic mic", system="Synthetic system")
+            return DeviceSelection(mic="Synthetic mic", system="Synthetic system"), None
+        tap = THIS_MAC if tap_enabled(self._env) else None
         mic = request.mic_device or user.mic_device_name
         system = request.system_device or user.system_device_name
+        notice = None
+        if system == THIS_MAC and tap is None:
+            system = None  # the helper or macOS version is missing: try BlackHole
+            notice = TAP_UNAVAILABLE
         if (mic is None and AudioSource.MIC in MODE_SOURCES[mode]) or (
             system is None and AudioSource.SYSTEM in MODE_SOURCES[mode]
         ):
-            listing = list_devices(self._backend, user.system_device_hint)
+            listing = list_devices(self._backend, user.system_device_hint, tap=tap)
             mic = mic or listing.default_mic
             system = system or listing.suggested_system
         selection = DeviceSelection(mic=mic, system=system)
         try:
             validate_selection(mode, selection)
         except CaptureError as exc:
-            raise SessionError(str(exc)) from exc
-        return selection
+            message = TAP_UNAVAILABLE if notice and not system else str(exc)
+            raise SessionError(message) from exc
+        return selection, notice
 
     def _default_source(self, kind: AudioSource, device_name: str) -> Source:
         if self._env.audio_backend == "synthetic":
@@ -569,6 +587,8 @@ class SessionController:
                 return SyntheticSource.looping(kind, clips / f"{kind.value}.wav")
             offset = 0.0 if kind is AudioSource.SYSTEM else 1.6
             return SyntheticSource(kind, offset_seconds=offset)
+        if kind is AudioSource.SYSTEM and device_name == THIS_MAC:
+            return TapHelperSource(self._env.tap_helper)
         return DeviceSource(self._backend, kind, device_name)
 
     async def _make_transcriber(self, user: UserSettings) -> Transcriber:

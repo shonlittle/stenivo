@@ -24,6 +24,7 @@ jobs:
       - run: uv run pyright
       - run: uv run pytest --cov --cov-report=term-missing
       - run: uv run pytest -m slow  # long-meeting soak test
+      - run: swift build -c release --package-path native/stenivo-tap  # system-audio helper
 
   frontend:
     runs-on: ubuntu-latest

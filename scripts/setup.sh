@@ -35,10 +35,15 @@ say "Creating the private data directory"
 uv run python -c 'from stenivo.config import Settings, ensure_data_dirs; s = Settings(); ensure_data_dirs(s); print(s.data_dir)'
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
-  if system_profiler SPAudioDataType 2>/dev/null | grep -qi blackhole; then
+  say "Building the system-audio helper (records call audio without BlackHole)"
+  scripts/build-tap.sh
+  if [[ -x native/stenivo-tap/.build/release/stenivo-tap ]] \
+    && [[ "$(native/stenivo-tap/.build/release/stenivo-tap --check)" == *'"supported":true'* ]]; then
+    say "System audio: 'This Mac' is available (BlackHole is optional)"
+  elif system_profiler SPAudioDataType 2>/dev/null | grep -qi blackhole; then
     say "BlackHole detected — system-audio capture is available"
   else
-    warn "BlackHole not found. System-audio capture (virtual meetings) needs it:"
+    warn "System-audio capture (virtual meetings) needs macOS 14.4+ with Swift, or BlackHole:"
     warn "  brew install blackhole-2ch   then follow README > System audio setup"
   fi
 fi

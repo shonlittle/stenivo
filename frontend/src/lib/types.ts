@@ -71,6 +71,8 @@ export interface DeviceList {
   devices: DeviceInfo[]
   default_mic: string | null
   suggested_system: string | null
+  /** "This Mac" when call audio can be recorded without BlackHole (macOS 14.4+). */
+  system_tap?: string | null
 }
 
 export interface SourceView {

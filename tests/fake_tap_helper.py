@@ -1,0 +1,74 @@
+"""Stands in for ``native/stenivo-tap`` in tests: same stdout/stderr protocol.
+
+Modes (``STENIVO_FAKE_TAP_MODE``):
+  talk    3 s of a tone, 1.5 s of silence, repeated (default)
+  silent  exact zeros, after reporting ``silent_while_playing``
+  error   reports an error and exits
+  hang    never reports ready
+``STENIVO_FAKE_TAP_SPEED`` plays faster than real time; ``STENIVO_FAKE_TAP_ARGS``
+names a file that receives the command-line arguments as JSON.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import threading
+import time
+
+import numpy as np
+
+RATE = 16_000
+BLOCK = 1024
+
+
+def status(**fields: object) -> None:
+    sys.stderr.write(json.dumps(fields) + "\n")
+    sys.stderr.flush()
+
+
+def main() -> None:
+    mode = os.environ.get("STENIVO_FAKE_TAP_MODE", "talk")
+    speed = float(os.environ.get("STENIVO_FAKE_TAP_SPEED", "1"))
+    if args_file := os.environ.get("STENIVO_FAKE_TAP_ARGS"):
+        with open(args_file, "w") as f:
+            json.dump(sys.argv[1:], f)
+    if mode == "error":
+        status(event="error", code="tap_failed", message="Creating the tap failed (OSStatus 1)")
+        sys.exit(1)
+    if mode == "hang":
+        time.sleep(30)
+        return
+
+    stop = threading.Event()
+
+    def watch_stdin() -> None:
+        sys.stdin.buffer.read()  # returns at EOF: Stenivo closed our stdin
+        stop.set()
+
+    threading.Thread(target=watch_stdin, daemon=True).start()
+    status(event="ready", device="Fake Speakers", rate=48000, channels=2)
+    if mode == "silent":
+        status(event="silent_while_playing")
+
+    position = 0
+    cycle = int(4.5 * RATE)
+    while not stop.is_set():
+        index = np.arange(position, position + BLOCK)
+        if mode == "silent":
+            samples = np.zeros(BLOCK, dtype=np.float32)
+        else:
+            tone = 0.2 * np.sin(2 * np.pi * 440 * index / RATE)
+            samples = np.where(index % cycle < 3 * RATE, tone, 0.0).astype(np.float32)
+        position += BLOCK
+        try:
+            sys.stdout.buffer.write(samples.tobytes())
+            sys.stdout.buffer.flush()
+        except BrokenPipeError:
+            return
+        time.sleep(BLOCK / RATE / speed)
+
+
+if __name__ == "__main__":
+    main()

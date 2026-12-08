@@ -47,6 +47,7 @@ class Overrides:
 
 @dataclass(frozen=True)
 class Services:
+    env: Settings
     db: Database
     meetings: MeetingRepository
     templates: TemplateRepository
@@ -141,6 +142,7 @@ class Services:
             or (default_keep_awake() if env.prevent_sleep else NoKeepAwake()),
         )
         return cls(
+            env=env,
             db=db,
             meetings=meetings,
             templates=templates,

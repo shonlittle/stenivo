@@ -94,6 +94,11 @@ class Settings(BaseSettings):
     # instead of generated tones (the soak test uses recorded speech).
     synthetic_audio_dir: Path | None = None
     system_device_hint: str = "blackhole"
+    # System audio without BlackHole (M10): the stenivo-tap helper on macOS 14.4+.
+    system_audio_tap: bool = True
+    tap_helper: Path = (
+        Path(__file__).resolve().parents[2] / "native/stenivo-tap/.build/release/stenivo-tap"
+    )
     sample_rate: int = 16000
     silence_rms: float = Field(default=0.01, gt=0)
     silence_seconds: float = Field(default=1.2, gt=0)
@@ -123,7 +128,7 @@ class Settings(BaseSettings):
             raise ValueError(f"host must be a loopback address, got {value!r}")
         return value
 
-    @field_validator("data_dir", "frontend_dist", "synthetic_audio_dir")
+    @field_validator("data_dir", "frontend_dist", "synthetic_audio_dir", "tap_helper")
     @classmethod
     def _expand(cls, value: Path | None) -> Path | None:
         return value.expanduser() if value is not None else None

@@ -6,7 +6,8 @@
 > options (D1–D5, D7–D9). D6 (cloud STT vendor) is still open and only blocks M3b.
 > M0–M8 merged (PRs #1–#9); M8's clean-account README walkthrough needs the
 > user. M3b waits for D6. M9 (in-person voice separation) is built (D10–D12
-> approved 2026-12-07); it waits for the user's own in-person test.
+> approved 2026-12-07); it waits for the user's own in-person test. M10 (system
+> audio without BlackHole) is planned; D13–D16 approved 2026-12-08.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -24,6 +25,10 @@
 | D10 | Voice-separation engine (approved 2026-12-07) | Local `sherpa-onnx` speaker embeddings (ONNX, Apache-2.0, arm64 wheels, no PyTorch; ~30 MB model downloaded with approval) + our own clustering | `pyannote.audio` 4 (best offline accuracy, but PyTorch + Lightning and a gated Hugging Face model); cloud diarization via the D6 vendor (audio leaves the Mac) | M9 |
 | D11 | Voiceprint handling (approved 2026-12-07) | Embeddings live in memory for the meeting only, used for the end-of-meeting re-cluster, then discarded; never written to disk or logs | Store per-meeting embeddings in SQLite (re-cluster later, survives a crash); cross-meeting voice enrolment ("this is always Me") — Phase 2, biometric data | M9 |
 | D12 | Voice-separation scope (approved 2026-12-07) | In-person meetings, on by default there (mic → Speaker 1, Speaker 2, …) | Also split "Others" on calls (system audio → Others 1, Others 2; same code, more CPU); opt-in only | M9 |
+| D13 | Start Phase 1.5 before Phase 1 sign-off (approved 2026-12-08) | Yes: start M10 now; the M8 clean-account walkthrough and the M9 in-person test stay open in parallel and gate the Phase 1 sign-off, not M10 | Wait for both user checks first | M10 |
+| D14 | What the tap captures (approved 2026-12-08) | All system output except Stenivo's own process (one global tap, like BlackHole today); choosing only the meeting app comes later | Per-app tap with an app picker in M10 (more UI, misses audio when the call app changes) | M10 |
+| D15 | Helper shape (approved 2026-12-08) | Small Swift command-line helper in `native/`, built by `scripts/setup.sh` / the app build, run as a child process, 16 kHz mono float32 frames on stdout, status as JSON lines on stderr; bundled in `Stenivo.app/Contents/MacOS` | PyObjC calling Core Audio directly (no Swift, but the tap APIs are new and unwrapped, callbacks in Python); a long-lived XPC service | M10 |
+| D16 | Default system-audio source (approved 2026-12-08) | The tap on macOS 14.4+; BlackHole stays selectable and is the fallback when the tap is refused or unavailable | Keep BlackHole the default; tap opt-in | M10 |
 
 ## 2. Assumptions (low-risk, reversible — proceeding unless told otherwise)
 
@@ -362,8 +367,87 @@ Tests: 380 backend (+3 slow incl. the real voice model), 76 frontend, 3 e2e.
 The 5.24 s p95 was accepted for M9 by the user on 2026-12-07 instead of
 the 2.5 s target. Not done here: a real in-person test by the user.
 
+### M10 — System audio without BlackHole (Core Audio tap) ◐
+Why: today a virtual meeting needs BlackHole installed and a Multi-Output
+Device set up, and while it is in use the volume keys stop working. macOS 14.4+
+can capture system output directly with a process tap
+(`AudioHardwareCreateProcessTap` + an aggregate device), with a one-time
+"System Audio Recording" permission and no driver.
+How it fits: system audio is already a `Source` (`stenivo.audio.sources`);
+the helper becomes `TapHelperSource`, so the pipeline, segmenter, echo gate,
+watchdog and transcription do not change.
+Tasks:
+1. Spike (half a day, first): a minimal Swift tap on this Mac (macOS 26) —
+   permission prompt and who it is attributed to (Terminal in dev, Stenivo.app
+   when bundled, ad-hoc signed), latency, CPU, behaviour when output devices
+   change (headphones in/out), when nothing is playing, and with the output
+   muted. Go/no-go recorded here.
+2. `native/stenivo-tap` (Swift package, no dependencies): creates the tap
+   (excluding Stenivo's own process), converts to 16 kHz mono float32, writes
+   framed PCM to stdout, JSON status lines to stderr (`ready`,
+   `permission_denied`, `device_changed`, `error`); exits when stdin closes so
+   it never outlives Stenivo. `--check` reports permission and support.
+3. `TapHelperSource` (Python): starts and stops the helper, reads frames into
+   the existing bounded queue on its own thread, maps status lines to
+   `SourceUnavailableError` / the device-loss path; restart on helper exit.
+4. Source selection: "System audio" device choice gains "This Mac (no
+   BlackHole)" as the default when supported (D16); typed
+   `system_audio_permission_denied` error with a deep link to System Settings ▸
+   Privacy & Security ▸ Screen & System Audio Recording; BlackHole fallback
+   with a notice.
+5. Build: `scripts/setup.sh` and `scripts/build-macos-app.sh` build the helper
+   (`swift build -c release`) and copy it into the bundle; a missing Swift
+   toolchain falls back to BlackHole with a clear message.
+6. UI and docs: New meeting / Settings device copy, the routing guidance in
+   the "no system audio" watchdog, README setup (BlackHole becomes optional),
+   ARCHITECTURE §5 permissions.
+7. Re-run the 3-hour virtual soak on the tap.
+Acceptance: on this Mac a virtual meeting transcribes call audio with no
+BlackHole or Multi-Output Device and the volume keys keep working; first use
+shows the permission prompt with Stenivo's usage text; refusing it gives a
+clear message and the BlackHole fallback still works; unplugging headphones
+mid-meeting keeps capture going (or recovers within 2 s via the device-loss
+path); Stenivo's own sounds are not captured; quitting Stenivo leaves no helper
+process; 3-hour soak within budgets.
+Tests: frame parsing and status mapping with a fake helper script (no Core
+Audio in CI), `TapHelperSource` restart / exit / permission paths, source
+selection and fallback, API error shape, component tests for the device copy;
+a `slow`/manual check that runs the real helper on this Mac.
+Not in M10: choosing only the meeting app (per-app tap), cloud STT (M3b, D6).
+Spike (2026-12-08, macOS 26.6, M2 Max): **go**. A global tap on the current
+output (here a Multi-Output Device) captured `say` speech at normal levels
+(RMS 0.05–0.12) and Whisper transcribed it correctly; helper CPU ~0.6 % of a
+core, 16 MB RSS, ~10 ms of buffering; it exits when stdin closes. Permission
+goes to the *responsible* app: run from an agent shell (no
+`NSAudioCaptureUsageDescription`) macOS refused without asking and delivered
+exact zeros; a test bundle with the usage string got the prompt and recorded.
+So refusal must be detected (silence while another process plays output).
+Not checked in the spike (need the user): headphones in/out and muted output.
+Delivered: `native/stenivo-tap` (Swift, no dependencies: global tap excluding
+Stenivo, private aggregate device rebuilt when the default output changes,
+16 kHz mono via AVAudioConverter, raw float32 stdout, JSON status stderr,
+`silent_while_playing`/`hearing`, `--check`), `stenivo.audio.tap`
+(`TapHelperSource`, "This Mac", version/helper gate), "This Mac" offered first
+by `GET /api/devices` (`system_tap`) and chosen by default (D16); falls back to
+BlackHole with a notice when unavailable; helper start errors say to choose
+BlackHole; `system_audio_permission` warning; tap-specific "no system audio"
+help. `scripts/build-tap.sh` (setup, start, app build), the helper copied into
+`Stenivo.app` (launcher sets `STENIVO_TAP_HELPER`), `swift build` in CI.
+`STENIVO_SYSTEM_AUDIO_TAP`, `STENIVO_TAP_HELPER`. UI: "This Mac — no BlackHole
+needed" in New meeting and Settings. Docs: README system audio, ARCHITECTURE
+§2/§4/§5, CLAUDE.md. Tests: fake helper speaking the same protocol
+(`tests/fake_tap_helper.py`) for `TapHelperSource` (stream, stop, restart,
+error, timeout, missing helper, silence, overrun) and a virtual meeting through
+`SessionController`; 403 backend, 77 frontend.
+Helper stability, 1 h (from an agent shell, so macOS refused and the full
+capture/convert path ran on silence): RSS flat at 13–15 MB, CPU 0.6 % of a
+core, output exactly real time (3,383 s of audio in 3,383 s), clean exit,
+`silent_while_playing` raised while another app played sound.
+Not done here (needs the user, Stenivo.app and the permission): a real call,
+headphones in/out, muted output, and the 3-hour virtual soak on the tap.
+
 ## 4. Phase 1.5 (after Phase 1 sign-off)
-- Swift Core Audio process-tap helper (`native/`), `TapHelperSource`, removes BlackHole requirement.
+- Swift Core Audio process-tap helper (`native/`), `TapHelperSource`, removes BlackHole requirement — planned as M10 above.
 - Cloud STT provider if not done in M3b.
 - Per-app audio capture (only the meeting app) via the tap helper.
 
@@ -398,3 +482,6 @@ MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile compa
 | 2026-12-05 | M8: after a real-conversation test, Whisper `small` + beam search on the Apple GPU became the default; repetition-loop stalls fixed; 3-hour soak passed (CPU 24 %, p95 1.6 s). |
 | 2026-12-07 | PR #9 merged. M9 (in-person voice separation) planned; D10–D12 approved with the recommended options. |
 | 2026-12-07 | M9 built: voice separation (sherpa-onnx CAM++), turn splitting, end-of-meeting re-grouping, People merge, UI. Segmenter soft line limit after the first in-person soak failed on latency; second 1 h soak passes its budgets (p95 5.24 s, above the 2.5 s M9 target; accepted by the user). Awaiting the user's in-person test. |
+| 2026-12-07 | PR #10 merged. M10 (system audio without BlackHole, Core Audio tap) planned; D13–D16 open. |
+| 2026-12-08 | D13–D16 approved with the recommended options. |
+| 2026-12-08 | M10 spike go; stenivo-tap helper, TapHelperSource, "This Mac" default with BlackHole fallback, permission warning, build scripts, UI and docs. Awaiting the user's acceptance test with Stenivo.app. |

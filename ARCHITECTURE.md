@@ -25,8 +25,8 @@
 | Web/API | **FastAPI** + Uvicorn | change (Flask) | Native asyncio, WebSockets, Pydantic request/response models. Flask's global-state + polling model is the weakest part of IA. **[DECISION]** |
 | Validation/settings | **Pydantic v2**, `pydantic-settings` | new | Required for structured LLM output; one model language across API/DB/LLM. |
 | Audio | **sounddevice** + numpy | **reused** | Proven in IA; PortAudio is cross-platform. |
-| System audio (Phase 1) | **BlackHole 2ch** + Multi-Output Device | **reused** | Works today, documented, already installed here. |
-| System audio (Phase 1.5) | Native **Core Audio process tap** helper (Swift CLI, macOS 14.4+) streaming PCM to Python | new | Removes BlackHole setup and the Multi-Output volume-control problem. Isolated behind `AudioSource`. **[DECISION]** |
+| System audio (fallback) | **BlackHole 2ch** + Multi-Output Device | **reused** | macOS before 14.4, or when the tap is refused or turned off. |
+| System audio (default, M10) | Native **Core Audio process tap** helper (Swift CLI, macOS 14.4+) streaming PCM to Python | new | Removes BlackHole setup and the Multi-Output volume-control problem. Isolated behind `Source` (`TapHelperSource`). D13–D16. |
 | STT (default) | **faster-whisper** (CTranslate2, int8 CPU), local | evolves IA's `openai-whisper` | Same Whisper models, ~4× faster, no PyTorch, segment timestamps. Private by default. |
 | STT (optional) | Cloud streaming provider adapter (e.g. Deepgram or AssemblyAI) | new | True low-latency interim results + diarization. Opt-in, clearly labelled "external". **[DECISION]** which vendor. |
 | LLM | **Anthropic SDK** (current 1.x), `client.messages.parse()` with Pydantic `output_format` | reused provider, new usage | Structured outputs validated against Pydantic schemas; prompt caching for stable system prompts. Provider interface allows others later. |
@@ -89,7 +89,8 @@ src/stenivo/
     segmenter.py          # UtteranceSegmenter + timestamps + pre-roll        (from IA)
     levels.py clock.py    # RMS/meter levels; pause-aware meeting clock
     pipeline.py           # SourcePipeline: levels, echo gate, watchdogs, device-loss recovery (from IA live_listener)
-    sources.py            # Source protocol; DeviceSource, ArraySource (tests/demos); TapHelperSource (1.5)
+    sources.py            # Source protocol; DeviceSource, ArraySource (tests/demos)
+    tap.py                # TapHelperSource: "This Mac" system audio via native/stenivo-tap (M10)
     engine.py             # CaptureEngine: sources per mode, start/pause/resume/stop (drains)
     recorder.py           # optional raw-audio retention (FLAC per source, 0600)
   tools/audio_check.py    # `stenivo-audio-check` CLI for trying devices
@@ -139,7 +140,7 @@ src/stenivo/
   tools/speakers_check.py # stenivo-speakers-check: voice separation accuracy (synthetic voices)
 tests/ (unit/, integration/, fixtures/audio/*.wav)
 frontend/ (Vite app)
-native/ (Phase 1.5: Swift audio-tap helper)
+native/stenivo-tap/ (Swift: Core Audio process tap → 16 kHz mono float32 on stdout, JSON status on stderr)
 ```
 
 Dependency rule: `domain` imports nothing internal; `audio`, `transcription`,
@@ -178,8 +179,20 @@ device warm and avoids re-permission prompts). Stop = streams closed, queues
   `NSMicrophoneUsageDescription` macOS shows in the prompt. The backend probes a 100 ms open on start
   and returns a typed `mic_permission_denied` error with a deep link to
   System Settings ▸ Privacy ▸ Microphone.
-- BlackHole needs no permission. The Phase 1.5 Core Audio tap needs the
-  "System Audio Recording" permission (`NSAudioCaptureUsageDescription`).
+- BlackHole needs no permission. The Core Audio tap ("This Mac", M10) needs
+  "System Audio Recording" (`NSAudioCaptureUsageDescription`), granted to the
+  *responsible* process like the mic: Stenivo.app (which ships the helper in
+  `Contents/MacOS` and starts it), or the terminal/IDE in development. A host
+  without that usage string (e.g. an agent's shell) is refused silently.
+  Refusal is not an error: macOS delivers exact zeros. The helper reports
+  `silent_while_playing` when another process is running output while it hears
+  only zeros for 3 s; the pipeline turns that into a `system_audio_permission`
+  warning with the System Settings path.
+- The helper (`native/stenivo-tap`): a global stereo tap excluding Stenivo's
+  process, a private aggregate device clocked by the default output (rebuilt
+  when the output changes), AVAudioConverter to 16 kHz mono, raw float32 on
+  stdout, JSON status on stderr; it exits when its stdin closes. Its exit or
+  stall is handled by the normal device-loss path (restart every 2 s).
 
 ## 6. Transcription
 
@@ -407,7 +420,7 @@ REST (`/api`, JSON, Pydantic models, token header):
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/devices` | input devices, default + hint matches |
+| GET | `/devices` | input devices, default + hint matches; `system_tap` ("This Mac") when call audio can be recorded without BlackHole |
 | GET/POST | `/meetings` | list (search `q`, filter type/date, sort, paginate) / create |
 | GET/PATCH/DELETE | `/meetings/{id}` | detail / edit title, type, participants (an `id` keeps a participant and its speaker matches) / delete |
 | GET/PUT | `/meetings/{id}/speakers` | speaker labels heard (with line counts, in order of first appearance) / match a label to a participant (`null` clears) |
@@ -496,7 +509,7 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
 
 | Risk | Mitigation |
 |---|---|
-| BlackHole setup friction; Multi-Output disables volume keys | Clear guided setup + watchdog (from IA); Core Audio tap helper in Phase 1.5 |
+| BlackHole setup friction; Multi-Output disables volume keys | Core Audio tap helper ("This Mac", M10) is the default on macOS 14.4+; BlackHole guided setup + watchdog remain for older macOS |
 | Local Whisper latency/CPU on long meetings | faster-whisper `small` default on the Apple GPU (Metal, float16; int8 CPU fallback), beam search (5) for final lines and one greedy pass for interims, tokens capped per call (repetition loops once stalled the worker for 10–40 s); interim lines capped at 25 % of the transcription worker (they used to keep Whisper busy on every core and delay finals); `stenivo-soak` measures against budgets ([docs/soak-test.md](docs/soak-test.md)); `STENIVO_WHISPER_THREADS`; cloud provider opt-in |
 | Speaker identification quality | Source-based labels (reliable); in person, local voice separation (sherpa-onnx CAM++ voiceprints, online grouping, lines split at voice changes by word timings, re-grouped at the end; optional "how many people"); voiceprints in memory only; user mapping and "same person" merge; `stenivo-speakers-check` measures it |
 | Long sessions (2–4 h): memory, drift, sleep | Bounded queues, no in-RAM audio history, segment-level persistence, wall-clock + sample-clock timestamps. Sleep: `caffeinate -i` while recording (not while paused); a wall-vs-monotonic clock jump means the Mac slept anyway → notice to the user, devices recovered by the device-loss path; the meeting clock skips the sleep (`session/power.py`) |

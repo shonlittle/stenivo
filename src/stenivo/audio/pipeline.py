@@ -274,17 +274,22 @@ class SourcePipeline:
             or self._started_clock_s is None
         ):
             return
+        if getattr(self.source, "permission_suspect", False):
+            self._warn("system_audio_permission", getattr(self.source, "permission_help", ""))
+        else:
+            self._clear("system_audio_permission")
+        help_text: str = getattr(self.source, "routing_help", ROUTING_HELP)
         now_s = self._clock.seconds()
         if self._last_active_clock_s is None:
             silent_for = now_s - self._started_clock_s
             code: WarningCode = "no_system_audio"
             limit = self._cfg.no_audio_warning_seconds
-            message = f"No system audio since recording started. {ROUTING_HELP}"
+            message = f"No system audio since recording started. {help_text}"
         else:
             silent_for = now_s - self._last_active_clock_s
             code = "system_audio_lost"
             limit = self._cfg.audio_lost_warning_seconds
-            message = f"No system audio for {int(silent_for)} seconds. {ROUTING_HELP}"
+            message = f"No system audio for {int(silent_for)} seconds. {help_text}"
         if silent_for >= limit:
             self._warn(code, message)
         elif silent_for < 1:
