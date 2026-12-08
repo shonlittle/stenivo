@@ -41,6 +41,7 @@ const RESTART_FIELDS = new Set<keyof UserSettings>([
   'echo_gate_seconds',
   'stt_provider',
   'whisper_model',
+  'voice_separation',
 ])
 
 export function SettingsPage() {
@@ -161,6 +162,23 @@ export function SettingsPage() {
             <ModelGate enabled />
           </>
         )}
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={values.voice_separation}
+            disabled={locked.has('voice_separation')}
+            onChange={(e) => void quietSave({ voice_separation: e.target.checked })}
+          />
+          <span>
+            <span className="font-medium">Tell voices apart in person</span>
+            <span className="block text-xs text-muted">
+              In-person meetings label each voice Speaker 1, Speaker 2, … using a small voice model
+              on this Mac. Voiceprints are kept only while recording and never saved.
+            </span>
+          </span>
+        </label>
+        <ModelGate kind="voices" enabled={values.voice_separation} />
       </Section>
 
       <Section

@@ -14,7 +14,7 @@ from stenivo.domain.notes import NoteItemView
 from stenivo.domain.template import Template
 from stenivo.notes.validate import SegmentRef
 
-PROMPT_VERSION = "notes-v1"
+PROMPT_VERSION = "notes-v2"
 
 _SYSTEM = """\
 You keep structured notes for a meeting while it happens. You receive the notes
@@ -41,7 +41,8 @@ transcript. Return only the changes to the notes.
 - Items marked "locked": true were edited by the user. Never update or resolve
   them, and don't add near-copies of them.
 - Write each item as one short, specific sentence in the meeting's language.
-  Speakers are labelled by audio source ("Me", "Others") unless names are known.
+  Speakers are labelled by audio source ("Me", "Others") or, in person, by voice
+  ("Speaker 1", "Speaker 2"), unless names are known.
 - rolling_summary: rewrite the summary of the whole meeting so far in at most
   300 words, keeping earlier points that still matter. {summary_guidance}
 - If nothing in the new transcript belongs in the notes, return empty lists and

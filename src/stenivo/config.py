@@ -73,6 +73,12 @@ class Settings(BaseSettings):
     # auto: Apple GPU on Apple silicon (falls back to the CPU), else CPU.
     whisper_device: Literal["auto", "cpu", "mps"] = "auto"
     interim_interval_seconds: float = Field(default=1.5, ge=0)
+    # In-person meetings: tell voices apart (Speaker 1, Speaker 2, …).
+    voice_separation: bool = True
+    # local: the downloaded voice model; fake: pitch-based, for demos and tests.
+    speaker_embedder: Literal["local", "fake"] = "local"
+    # Voiceprint similarity above which two stretches count as one voice.
+    speaker_threshold: float = Field(default=0.3, ge=0.0, le=1.0)
 
     # --- LLM ----------------------------------------------------------------
     llm_provider: Literal["anthropic", "fake"] = "anthropic"
@@ -93,6 +99,9 @@ class Settings(BaseSettings):
     silence_seconds: float = Field(default=1.2, gt=0)
     min_utterance_seconds: float = Field(default=0.8, ge=0)
     max_utterance_seconds: float = Field(default=45, gt=0)
+    # After this much speech, a pause of soft_silence_seconds also ends a line.
+    soft_max_utterance_seconds: float = Field(default=6, gt=0)
+    soft_silence_seconds: float = Field(default=0.5, gt=0)
     echo_gate_seconds: float = Field(default=0.5, ge=0)
     no_audio_warning_seconds: float = Field(default=20, gt=0)
     audio_lost_warning_seconds: float = Field(default=90, gt=0)

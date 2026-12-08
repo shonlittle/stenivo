@@ -73,6 +73,7 @@ from stenivo.transcription.base import (
 )
 from stenivo.transcription.fake import FakeTranscriber
 from stenivo.transcription.service import TranscriptionConfig, TranscriptionService
+from stenivo.transcription.speakers import SpeakerModelManager, SpeakerSeparator, ToneEmbedder
 from stenivo.transcription.whisper import WhisperModelManager, WhisperTranscriber
 
 logger = logging.getLogger(__name__)
@@ -86,6 +87,10 @@ _CANNOT_START = {
     MeetingStatus.COMPLETED: "This meeting has ended. Start a new meeting to record again.",
     MeetingStatus.NEEDS_ATTENTION: "This meeting has ended. Use Retry summary to finish it.",
 }
+NO_VOICE_MODEL = (
+    "Voices aren't being told apart: the voice model isn't downloaded. "
+    "Get it in Settings > Transcription."
+)
 FINALIZE_FAILED = "The summary couldn't be written. Your transcript and notes are saved."
 
 
@@ -141,12 +146,14 @@ class SessionController:
         notes: NotesService | None = None,
         finalizer: Finalizer | None = None,
         keep_awake: KeepAwake | None = None,
+        voices: SpeakerModelManager | None = None,
     ) -> None:
         self._env = env
         self._store = store
         self._settings = settings
         self._transcripts = transcripts
         self._whisper = whisper
+        self._voices = voices
         self._backend = audio_backend
         self._hub = hub
         self._data_dir = data_dir
@@ -235,6 +242,10 @@ class SessionController:
                 kind: _SourceLive(device_name=sources[kind].device_name) for kind in sources
             }
 
+            separator, voice_warning = await self._make_separator(meeting_id, mode, user, request)
+            if voice_warning and AudioSource.MIC in live_sources:
+                live_sources[AudioSource.MIC].warnings["voices"] = voice_warning
+
             async def publish(event: TranscriptEvent) -> None:
                 self._on_transcript_event(meeting_id, event)
 
@@ -245,6 +256,7 @@ class SessionController:
                 self._transcripts,
                 publish,
                 self._transcription_config or TranscriptionConfig(),
+                speakers=separator,
             )
 
             def emit(event: AudioEvent) -> None:  # capture threads
@@ -446,6 +458,7 @@ class SessionController:
         try:
             await asyncio.to_thread(active.engine.stop)
             await active.transcription.drain()
+            await self._settle_speakers(active)
             if active.paused_since is not None:
                 active.paused_ms += round((time.monotonic() - active.paused_since) * 1000)
             now = datetime.now(UTC)
@@ -460,6 +473,59 @@ class SessionController:
         finally:
             self._active = None
             self._keep_awake.release()
+
+    async def _make_separator(
+        self, meeting_id: str, mode: RecordingMode, user: UserSettings, request: StartRequest
+    ) -> tuple[SpeakerSeparator | None, str | None]:
+        """Voice separation for in-person meetings; a warning when it can't run."""
+        if mode is not RecordingMode.IN_PERSON or not user.voice_separation:
+            return None, None
+        if self._env.speaker_embedder == "fake":
+            embedder = ToneEmbedder()
+        elif self._voices is not None and await asyncio.to_thread(self._voices.load_if_downloaded):
+            embedder = self._voices.embedder()
+        else:
+            return None, NO_VOICE_MODEL
+        # A resumed meeting keeps its earlier labels; new voices number on from them.
+        heard = await self._transcripts.speaker_labels(meeting_id, AudioSource.MIC.value)
+        numbers = [int(n) for label in heard if (n := label.removeprefix("Speaker ")).isdigit()]
+        return (
+            SpeakerSeparator(
+                embedder,
+                threshold=self._env.speaker_threshold,
+                max_speakers=request.expected_speakers,
+                first_index=max(numbers, default=0),
+            ),
+            None,
+        )
+
+    async def _settle_speakers(self, active: _Active) -> None:
+        """Re-cluster with the whole meeting heard, then drop the voiceprints (D11)."""
+        separator = active.transcription.speakers
+        if separator is None:
+            return
+        try:
+            labels = await asyncio.to_thread(separator.final_labels)
+            changed = await self._transcripts.relabel(
+                active.meeting_id, AudioSource.MIC.value, labels
+            )
+            logger.info(
+                "Speakers settled",
+                extra={
+                    "meeting_id": active.meeting_id,
+                    "speakers": len(set(labels.values())),
+                    "relabelled": changed,
+                },
+            )
+            if changed:
+                self._hub.publish(active.meeting_id, {"type": "transcript.relabelled"})
+        except Exception as exc:  # the live labels stay; nothing is lost
+            logger.warning(
+                "Settling speakers failed",
+                extra={"meeting_id": active.meeting_id, "error": type(exc).__name__},
+            )
+        finally:
+            separator.forget()
 
     async def _stop_notes(self, meeting_id: str, *, flush: bool) -> None:
         """Notes are best effort: their failure never blocks saving the meeting."""

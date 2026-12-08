@@ -24,12 +24,22 @@ class ModelNotReadyError(TranscriptionError):
 
 
 @dataclass(frozen=True)
+class Word:
+    """One word with its time inside the utterance (seconds from its start)."""
+
+    start_s: float
+    end_s: float
+    text: str  # may carry its leading space, as Whisper returns it
+
+
+@dataclass(frozen=True)
 class ResultSegment:
     start_s: float
     end_s: float
     text: str
     no_speech_prob: float = 0.0
     avg_logprob: float = 0.0
+    words: tuple[Word, ...] = ()  # only when word timestamps were asked for
 
 
 @dataclass(frozen=True)
@@ -53,11 +63,14 @@ class Transcriber(Protocol):
         language: str,
         prompt: str | None = None,
         interim: bool = False,
+        word_timestamps: bool = False,
     ) -> TranscriptionResult:
         """Blocking; the service calls it on a worker thread, one call at a time.
 
         ``interim`` marks a live line that will be replaced by a final one, so
-        a provider may trade accuracy for speed there.
+        a provider may trade accuracy for speed there. ``word_timestamps``
+        asks for per-word times (used to split a line between speakers); a
+        provider without them may return segments only.
         """
         ...
 

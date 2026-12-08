@@ -172,3 +172,11 @@ class SpeakerAssignmentIn(_Model):
 
 class SpeakersUpdate(_Model):
     assignments: list[SpeakerAssignmentIn] = Field(max_length=200)
+
+
+class SpeakerMerge(_Model):
+    """Two labels are the same person: ``from_label``'s lines become ``into_label``'s."""
+
+    source: SpeakerSource
+    from_label: SpeakerLabel
+    into_label: SpeakerLabel

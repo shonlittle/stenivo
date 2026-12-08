@@ -7,6 +7,7 @@ import { ConsentDialog } from '../components/ConsentDialog'
 import { ModelGate } from '../components/ModelGate'
 import { getAppInfo } from '../lib/api'
 import { createMeeting, getDevices, sessionAction } from '../lib/meetings'
+import { getSettings } from '../lib/settings'
 import { MEETING_TYPES, type MeetingType, type RecordingMode } from '../lib/types'
 
 const MODES: { value: RecordingMode; label: string; hint: string }[] = [
@@ -23,6 +24,8 @@ export function NewMeetingPage() {
   const [meetingType, setMeetingType] = useState<MeetingType>('general')
   const [mode, setMode] = useState<RecordingMode>('virtual')
   const [participants, setParticipants] = useState('')
+  // In person: how many people will talk ('' = not sure).
+  const [people, setPeople] = useState('')
   // null = use the suggested device; a string is the user's explicit choice.
   const [micChoice, setMic] = useState<string | null>(null)
   const [systemChoice, setSystem] = useState<string | null>(null)
@@ -36,6 +39,8 @@ export function NewMeetingPage() {
     queryFn: () => getDevices(refresh > 0),
   })
   const info = useQuery({ queryKey: ['app-info'], queryFn: getAppInfo })
+  const settings = useQuery({ queryKey: ['settings'], queryFn: getSettings })
+  const voices = settings.data?.values.voice_separation ?? false
 
   const mic = micChoice ?? devices.data?.default_mic ?? ''
   const system = systemChoice ?? devices.data?.suggested_system ?? ''
@@ -62,6 +67,7 @@ export function NewMeetingPage() {
         await sessionAction(meeting.id, 'start', {
           mic_device: needsMic && mic ? mic : undefined,
           system_device: needsSystem && system ? system : undefined,
+          expected_speakers: mode === 'in_person' && people ? Number(people) : undefined,
         })
         void navigate(`/meetings/${meeting.id}/live`)
       } catch (e) {
@@ -197,7 +203,32 @@ export function NewMeetingPage() {
           </label>
         </div>
 
+        {mode === 'in_person' && (
+          <div className="space-y-1.5 sm:w-1/2">
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium">How many people will talk?</span>
+              <select
+                className={field}
+                value={people}
+                aria-describedby="people-hint"
+                onChange={(e) => setPeople(e.target.value)}
+              >
+                <option value="">Not sure</option>
+                {[2, 3, 4, 5, 6].map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p id="people-hint" className="text-xs text-muted">
+              Optional. Helps tell similar voices apart (Speaker 1, Speaker 2, …).
+            </p>
+          </div>
+        )}
+
         <ModelGate enabled={info.data?.processing.transcription_provider === 'local'} />
+        <ModelGate kind="voices" enabled={mode === 'in_person' && voices} />
 
         {error && (
           <p role="alert" className="text-sm text-recording">

@@ -13,6 +13,11 @@
   meanwhile is bounded; beyond the bound the oldest is dropped and recorded
   as a visible gap in the transcript.
 - ``drain()`` finishes outstanding transcription when a meeting stops.
+- In-person meetings with voice separation (M9): final mic lines get word
+  timings and go through the ``SpeakerSeparator``, which labels them
+  "Speaker 1", "Speaker 2", … and splits a line where the voice changes.
+  Each part is saved as its own segment. Live (interim) lines stay
+  "Speaker".
 """
 
 from __future__ import annotations
@@ -47,6 +52,7 @@ from stenivo.transcription.base import (
     TranscriptionStatus,
 )
 from stenivo.transcription.filters import clean_text
+from stenivo.transcription.speakers import SpeakerSeparator, Turn
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +112,7 @@ class TranscriptionService:
         *,
         sleep: Sleep = asyncio.sleep,
         monotonic: Callable[[], float] = time.monotonic,
+        speakers: SpeakerSeparator | None = None,
     ) -> None:
         self.meeting_id = meeting_id
         self._mode = mode
@@ -116,6 +123,7 @@ class TranscriptionService:
         self._sleep = sleep
         self._monotonic = monotonic
         self._interim_ready_at = 0.0
+        self.speakers = speakers if mode is RecordingMode.IN_PERSON else None
 
         self._loop: asyncio.AbstractEventLoop | None = None
         self._finals: list[tuple[int, int, Utterance]] = []
@@ -236,7 +244,9 @@ class TranscriptionService:
                 self._wakeup.clear()
                 await self._wakeup.wait()
 
-    async def _call(self, utterance: Utterance, *, interim: bool = False) -> TranscriptionResult:
+    async def _call(
+        self, utterance: Utterance, *, interim: bool = False, words: bool = False
+    ) -> TranscriptionResult:
         prompt = self._context.get(utterance.source) or None
         return await asyncio.to_thread(
             self._transcriber.transcribe,
@@ -244,13 +254,17 @@ class TranscriptionService:
             language=self._cfg.language,
             prompt=prompt,
             interim=interim,
+            word_timestamps=words,
         )
+
+    def _separates(self, source: AudioSource) -> bool:
+        return self.speakers is not None and source is AudioSource.MIC
 
     async def _final(self, utterance: Utterance) -> None:
         delay = self._cfg.retry_initial_seconds
         while True:
             try:
-                result = await self._call(utterance)
+                result = await self._call(utterance, words=self._separates(utterance.source))
                 break
             except TranscriptionError as exc:
                 if not self._degraded:
@@ -285,28 +299,59 @@ class TranscriptionService:
                 )
             )
             return
+        context = f"{self._context.get(source, '')} {text}".strip()
+        self._context[source] = context[-self._cfg.prompt_chars :]
+        turns = await self._turns(utterance, result) if self._separates(source) else []
+        if not turns:
+            await self._save(utterance, label, utterance.start_ms, utterance.end_ms, text)
+            return
+        for turn in turns:
+            start = min(utterance.end_ms, utterance.start_ms + round(turn.start_s * 1000))
+            end = min(utterance.end_ms, utterance.start_ms + round(turn.end_s * 1000))
+            segment_id = await self._save(utterance, turn.label, start, max(start, end), turn.text)
+            if self.speakers is not None:
+                self.speakers.bind(turn.refs, segment_id)
+
+    async def _turns(self, utterance: Utterance, result: TranscriptionResult) -> list[Turn]:
+        """Speaker parts of a line; none (so one unlabelled line) if separation fails."""
+        speakers = self.speakers
+        if speakers is None:
+            return []
+        try:
+            return await asyncio.to_thread(speakers.split, utterance.samples, result)
+        except Exception as exc:
+            logger.warning(
+                "Voice separation failed for a line",
+                extra={"meeting_id": self.meeting_id, "error": type(exc).__name__},
+            )
+            return []
+
+    async def _save(
+        self, utterance: Utterance, label: str, start_ms: int, end_ms: int, text: str
+    ) -> int:
+        """Persist, then publish (never the other way round)."""
+        source = utterance.source
         segment_id = await self._store.add_segment(
             self.meeting_id,
             source=source.value,
             speaker_label=label,
-            start_ms=utterance.start_ms,
-            end_ms=utterance.end_ms,
+            start_ms=start_ms,
+            end_ms=end_ms,
             text=text,
             provider=self._transcriber.name,
         )
-        context = f"{self._context.get(source, '')} {text}".strip()
-        self._context[source] = context[-self._cfg.prompt_chars :]
         logger.debug("Final transcript", extra={"segment_id": segment_id, "text": content(text)})
         await self._publish(
             TranscriptFinal(
                 segment_id=segment_id,
                 source=source.value,
                 speaker_label=label,
-                start_ms=utterance.start_ms,
-                end_ms=utterance.end_ms,
+                start_ms=start_ms,
+                end_ms=end_ms,
                 text=text,
             )
         )
+        return segment_id
 
     async def _interim(self, utterance: Utterance) -> None:
         source = utterance.source

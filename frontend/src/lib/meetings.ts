@@ -58,6 +58,12 @@ export const setSpeaker = (
     body: JSON.stringify({ assignments: [speaker] }),
   })
 
+/** Two labels are the same person: ``from``'s lines become ``into``'s. */
+export const mergeSpeakers = (
+  id: string,
+  merge: { source: Speaker['source']; from_label: string; into_label: string },
+) => apiFetch<Speaker[]>(`/meetings/${id}/speakers/merge`, json(merge))
+
 export const saveManualNotes = (id: string, body_md: string) =>
   apiFetch<{ updated_at: string }>(`/meetings/${id}/manual-notes`, {
     method: 'PUT',
@@ -90,6 +96,11 @@ export const getDevices = (refresh = false) =>
 export const getModelStatus = () => apiFetch<ModelStatus>('/transcription')
 
 export const prepareModel = () => apiFetch<ModelStatus>('/transcription/prepare', json({}))
+
+export const getVoiceModelStatus = () => apiFetch<ModelStatus>('/transcription/voices')
+
+export const prepareVoiceModel = () =>
+  apiFetch<ModelStatus>('/transcription/voices/prepare', json({}))
 
 export const getNotes = (id: string) => apiFetch<NotesView>(`/meetings/${id}/notes`)
 

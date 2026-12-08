@@ -146,3 +146,23 @@ test('find a meeting in history, name its speakers, export and delete it', async
   await expect(page.getByRole('link', { name: 'E2E planning' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'E2E retro' })).toHaveCount(0)
 })
+
+test('an in-person meeting labels voices and lists them under People', async ({ page }) => {
+  await page.goto('/meetings/new')
+  await page.getByLabel('Title').fill('E2E in person')
+  await page.getByText('In person', { exact: true }).click()
+  await page.getByLabel('How many people will talk?').selectOption('2')
+  await page.getByRole('button', { name: 'Start recording' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Before you record' })
+  await dialog.getByLabel(/participants know/i).check()
+  await dialog.getByRole('button', { name: 'Start recording' }).click()
+
+  const transcript = page.getByLabel('Transcript')
+  await expect(transcript.getByText('Speaker 1', { exact: true }).first()).toBeVisible({
+    timeout: 15_000,
+  })
+  await page.getByRole('button', { name: 'Stop' }).click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('tab', { name: 'People' }).click()
+  await expect(page.getByLabel('Who is Speaker 1?')).toBeVisible()
+})

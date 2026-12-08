@@ -80,6 +80,7 @@ src/stenivo/
   events.py               # EventBus + typed event models
   domain/                 # pure Pydantic models & enums (no I/O)
     meeting.py transcript.py notes.py template.py session.py
+    speakers.py           # voice grouping: online clusters, window runs, end-of-meeting re-cluster
   audio/
     types.py              # Chunk, Utterance, Level/Status/Warning/Utterance events
     backend.py            # AudioBackend seam over sounddevice (lazy PortAudio load)
@@ -99,6 +100,7 @@ src/stenivo/
     filters.py            # hallucination / noise filter                       (from IA)
     fake.py               # deterministic provider for tests/e2e
     service.py            # per-meeting queue, interim, retry, gaps, persist-then-publish
+    speakers.py           # in person: voice model (sherpa-onnx), SpeakerSeparator (label + split lines)
     (cloud.py)            # M3b, after the vendor decision (PLAN D6)
   llm/
     base.py               # LLMProvider protocol (parse → typed output + usage), ProviderError types
@@ -134,6 +136,7 @@ src/stenivo/
   session/power.py        # keep-awake while recording (caffeinate), sleep detection
   desktop.py              # stenivo-app: server thread + pywebview window (on top, title)
   tools/soak.py           # stenivo-soak: long-run memory / CPU / latency vs budgets
+  tools/speakers_check.py # stenivo-speakers-check: voice separation accuracy (synthetic voices)
 tests/ (unit/, integration/, fixtures/audio/*.wav)
 frontend/ (Vite app)
 native/ (Phase 1.5: Swift audio-tap helper)
@@ -149,7 +152,7 @@ Dependency rule: `domain` imports nothing internal; `audio`, `transcription`,
 | Mode | Sources | Speaker labelling |
 |---|---|---|
 | Virtual meeting | mic + system | mic → **"Me"**; system → **"Others"** (or provider diarization labels "Speaker 1…" within the system stream) |
-| In-person | mic | **"Speaker"** (or diarization labels if the provider supports it) |
+| In-person | mic | **"Speaker 1"**, **"Speaker 2"**, … by voice (local voice model, M9; [docs/voice-separation.md](docs/voice-separation.md)); **"Speaker"** when voice separation is off or its model is missing |
 | System only | system | **"Speaker"** / diarization labels |
 
 Rules: never invent a name. A label becomes a participant's name only when the
@@ -205,7 +208,16 @@ same service and events.
   asks (`POST /api/transcription/prepare`), into `<data>/models` (0700), with
   Hugging Face telemetry off; transcription never downloads anything.
   Measured on an Apple Silicon Mac with `base`: interim text while speaking,
-  final 1.5 s after speech ends (1.2 s of that is end-of-sentence detection).
+  final 1.5 s after speech ends (1.2 s of that is end-of-sentence detection;
+  once a line has run 6 s a 0.5 s pause also ends it, so a quick
+  back-and-forth does not run to the 45 s cap).
+- **Voice separation** (in person, M9): `transcription/speakers.py` gives each
+  final mic line a voiceprint (sherpa-onnx, CAM++), groups voices with the pure
+  `domain/speakers.py`, splits a line where the voice changes (1 s windows +
+  Whisper word timings) and saves one segment per part. `SessionController`
+  creates the per-meeting `SpeakerSeparator` and, after `drain()`, applies the
+  end-of-meeting re-grouping (`TranscriptRepository.relabel`) and discards the
+  voiceprints. See [docs/voice-separation.md](docs/voice-separation.md).
 - **Cloud streaming**: raw 16 kHz PCM over WebSocket per source; maps provider
   interim/final/diarization to `TranscriptEvent`.
 - **Failure handling**: provider errors → `transcription.status: degraded` and
@@ -398,7 +410,9 @@ REST (`/api`, JSON, Pydantic models, token header):
 | GET | `/devices` | input devices, default + hint matches |
 | GET/POST | `/meetings` | list (search `q`, filter type/date, sort, paginate) / create |
 | GET/PATCH/DELETE | `/meetings/{id}` | detail / edit title, type, participants (an `id` keeps a participant and its speaker matches) / delete |
-| GET/PUT | `/meetings/{id}/speakers` | speaker labels heard (with line counts) / match a label to a participant (`null` clears) |
+| GET/PUT | `/meetings/{id}/speakers` | speaker labels heard (with line counts, in order of first appearance) / match a label to a participant (`null` clears) |
+| POST | `/meetings/{id}/speakers/merge` | two labels are the same person: relabel one's lines as the other's (after the meeting stops) |
+| GET/POST | `/transcription/voices`, `/transcription/voices/prepare` | voice model status / one-time download (in-person voice separation) |
 | GET | `/session` | which meeting is recording (global indicator) |
 | GET | `/meetings/{id}/session` | status, elapsed time, sources, allowed actions |
 | POST | `/meetings/{id}/session/{start,pause,resume,stop}` | lifecycle (start takes optional devices) |
@@ -484,7 +498,7 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
 |---|---|
 | BlackHole setup friction; Multi-Output disables volume keys | Clear guided setup + watchdog (from IA); Core Audio tap helper in Phase 1.5 |
 | Local Whisper latency/CPU on long meetings | faster-whisper `small` default on the Apple GPU (Metal, float16; int8 CPU fallback), beam search (5) for final lines and one greedy pass for interims, tokens capped per call (repetition loops once stalled the worker for 10–40 s); interim lines capped at 25 % of the transcription worker (they used to keep Whisper busy on every core and delay finals); `stenivo-soak` measures against budgets ([docs/soak-test.md](docs/soak-test.md)); `STENIVO_WHISPER_THREADS`; cloud provider opt-in |
-| Speaker identification quality | Source-based labels (reliable), diarization only when provider supports it, generic labels otherwise, user mapping |
+| Speaker identification quality | Source-based labels (reliable); in person, local voice separation (sherpa-onnx CAM++ voiceprints, online grouping, lines split at voice changes by word timings, re-grouped at the end; optional "how many people"); voiceprints in memory only; user mapping and "same person" merge; `stenivo-speakers-check` measures it |
 | Long sessions (2–4 h): memory, drift, sleep | Bounded queues, no in-RAM audio history, segment-level persistence, wall-clock + sample-clock timestamps. Sleep: `caffeinate -i` while recording (not while paused); a wall-vs-monotonic clock jump means the Mac slept anyway → notice to the user, devices recovered by the device-loss path; the meeting clock skips the sleep (`session/power.py`) |
 | LLM cost/latency growth | Delta-only windows, prompt caching, coalesced triggers, per-call token ledger, configurable models |
 | Hallucinated commitments | Evidence-required schema, null-unless-stated owner/due, validator, UI evidence links |

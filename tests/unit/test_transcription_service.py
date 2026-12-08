@@ -259,9 +259,17 @@ async def test_interims_use_a_bounded_share_of_the_worker() -> None:
     now = [0.0]
 
     class Slow(FakeTranscriber):
-        def transcribe(self, samples, *, language, prompt=None, interim=False):  # type: ignore[no-untyped-def]
+        def transcribe(
+            self, samples, *, language, prompt=None, interim=False, word_timestamps=False
+        ):  # type: ignore[no-untyped-def]
             now[0] += 1.0  # each call "takes" one second
-            return super().transcribe(samples, language=language, prompt=prompt, interim=interim)
+            return super().transcribe(
+                samples,
+                language=language,
+                prompt=prompt,
+                interim=interim,
+                word_timestamps=word_timestamps,
+            )
 
     h = Harness(Slow(), interim_share=0.25)
     h.service._monotonic = lambda: now[0]  # pyright: ignore[reportPrivateUsage]

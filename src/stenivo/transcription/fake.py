@@ -10,7 +10,12 @@ import time
 from collections.abc import Callable
 
 from stenivo.audio.types import SAMPLE_RATE, Samples
-from stenivo.transcription.base import ResultSegment, TranscriptionError, TranscriptionResult
+from stenivo.transcription.base import (
+    ResultSegment,
+    TranscriptionError,
+    TranscriptionResult,
+    Word,
+)
 
 
 def _describe(samples: Samples) -> str:
@@ -42,6 +47,7 @@ class FakeTranscriber:
         language: str,
         prompt: str | None = None,
         interim: bool = False,
+        word_timestamps: bool = False,
     ) -> TranscriptionResult:
         with self._lock:
             self.calls.append((len(samples), prompt))
@@ -52,6 +58,20 @@ class FakeTranscriber:
         if self._latency:
             time.sleep(self._latency)
         text = self._text_fn(samples)
+        duration = len(samples) / SAMPLE_RATE
+        words = _spread_words(text, duration) if word_timestamps else ()
         return TranscriptionResult(
-            segments=[ResultSegment(0.0, len(samples) / SAMPLE_RATE, text)], language=language
+            segments=[ResultSegment(0.0, duration, text, words=words)], language=language
         )
+
+
+def _spread_words(text: str, duration: float) -> tuple[Word, ...]:
+    """Words spaced evenly over the audio: enough for splitting tests."""
+    parts = text.split()
+    if not parts:
+        return ()
+    step = duration / len(parts)
+    return tuple(
+        Word(i * step, (i + 1) * step, ("" if i == 0 else " ") + part)
+        for i, part in enumerate(parts)
+    )

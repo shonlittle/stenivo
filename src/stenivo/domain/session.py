@@ -71,6 +71,8 @@ class StartRequest(BaseModel):
     mic_device: str | None = Field(default=None, max_length=200)
     system_device: str | None = Field(default=None, max_length=200)
     echo_gate_seconds: float | None = Field(default=None, ge=0, le=5)
+    # In person: how many people will talk, if the user says (helps voice separation).
+    expected_speakers: int | None = Field(default=None, ge=1, le=10)
 
 
 class SourceWarning(BaseModel):

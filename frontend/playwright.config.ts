@@ -33,6 +33,7 @@ export default defineConfig({
       STENIVO_AUDIO_BACKEND: 'synthetic',
       STENIVO_STT_PROVIDER: 'fake',
       STENIVO_LLM_PROVIDER: 'fake',
+      STENIVO_SPEAKER_EMBEDDER: 'fake',
       STENIVO_SECRET_STORE: 'memory',
       STENIVO_INTERIM_INTERVAL_SECONDS: '0.5',
     },

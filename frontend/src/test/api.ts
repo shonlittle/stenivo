@@ -64,6 +64,7 @@ export const SETTINGS = {
     echo_gate_seconds: 0.5,
     stt_provider: 'local',
     whisper_model: 'base',
+    voice_separation: true,
     llm_provider: 'anthropic',
     incremental_model: 'claude-opus-5-5',
     final_model: 'claude-opus-5-5',

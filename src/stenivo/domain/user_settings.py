@@ -28,6 +28,7 @@ class UserSettings(BaseModel):
     # Transcription
     stt_provider: Literal["local", "cloud", "fake"] = "local"
     whisper_model: Literal["tiny", "base", "small", "medium", "large-v3"] = "small"
+    voice_separation: bool = True  # in-person meetings: Speaker 1, Speaker 2, …
     # AI notes
     llm_provider: Literal["anthropic", "fake"] = "anthropic"
     incremental_model: ModelId = "claude-opus-5-5"
