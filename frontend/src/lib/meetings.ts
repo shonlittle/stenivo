@@ -1,5 +1,7 @@
 import { apiFetch, apiResponse, sessionToken } from './api'
 import type {
+  ChatMessage,
+  ChatView,
   DeviceList,
   ExportFormat,
   MeetingCreate,
@@ -101,6 +103,15 @@ export const getVoiceModelStatus = () => apiFetch<ModelStatus>('/transcription/v
 
 export const prepareVoiceModel = () =>
   apiFetch<ModelStatus>('/transcription/voices/prepare', json({}))
+
+export const getChat = (id: string) => apiFetch<ChatView>(`/meetings/${id}/chat`)
+
+/** Ask a question about the meeting; resolves with the saved question and answer. */
+export const askChat = (id: string, question: string) =>
+  apiFetch<[ChatMessage, ChatMessage]>(`/meetings/${id}/chat`, json({ question }))
+
+export const clearChat = (id: string) =>
+  apiFetch<undefined>(`/meetings/${id}/chat`, { method: 'DELETE' })
 
 export const getNotes = (id: string) => apiFetch<NotesView>(`/meetings/${id}/notes`)
 

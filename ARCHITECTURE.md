@@ -116,6 +116,10 @@ src/stenivo/
     scheduler.py          # NotesTrigger: time/word thresholds, coalescing, backoff
     service.py            # NotesService: per-meeting runner, passes, ledger, events
     finalize.py           # Finalizer: post-meeting consolidation & summary (map-reduce when long)
+  chat/                   # meeting chat (M11): ask one meeting
+    schemas.py            # ChatAnswer (answer, evidence, not_in_meeting)
+    prompts.py            # stable system prompt, cached meeting context, history + question
+    service.py            # ChatService: one question at a time, citation check, ledger
   templates/              # template registry; "general" seeded in Phase 1
   session/
     controller.py         # SessionController finite-state machine
@@ -123,7 +127,7 @@ src/stenivo/
   services.py             # composition root: builds and wires the services below
   storage/
     db.py models.py fts.py errors.py
-    meetings.py templates.py settings_store.py retention.py
+    meetings.py templates.py settings_store.py retention.py chat.py
     migrations/           # Alembic
   export/
     model.py              # MeetingExport (JSON schema v1, committed in schemas/)
@@ -131,8 +135,8 @@ src/stenivo/
   secrets.py              # Keychain (keyring) store + write-only Credentials
   api/
     deps.py auth.py
-    routes/ meetings.py session.py notes.py export.py devices.py settings.py templates.py
-            retention.py
+    routes/ meetings.py session.py notes.py chat.py export.py devices.py settings.py
+            templates.py retention.py
     ws.py
   session/power.py        # keep-awake while recording (caffeinate), sleep detection
   desktop.py              # stenivo-app: server thread + pywebview window (on top, title)
@@ -326,6 +330,29 @@ savings): Opus 5.5 ≈ $1.35, Sonnet 5.5 ≈ $0.70, Haiku 5.5 ≈ $0.04. Finalis
 adds roughly one transcript's worth of input (~15k tokens/hour) once. All LLM
 calls record tokens in `llm_calls` so the UI can show actual spend.
 
+### Meeting chat (M11, D17–D20)
+
+The *Ask* tab answers questions about one meeting, live or finished. There is
+no retrieval step (D19): each question sends the whole meeting — participants,
+notes, summary (final, else rolling) and transcript — as a `context` block
+that the provider marks for prompt caching, after a fixed system prompt. Only
+the last three questions and answers and the new question change between
+calls, so follow-ups on a finished meeting read the meeting from the cache. A
+meeting over ~50k transcript words keeps its most recent part (the notes and
+summary still cover the start) and the answer is marked *partial*.
+
+The model returns `ChatAnswer` (answer, cited segment ids, `not_in_meeting`).
+Citations of lines that weren't sent are dropped; an answer with no remaining
+evidence — or one the model marks as not covered — is replaced by "That isn't
+in this meeting's transcript", so a guess is never shown as a finding. Meeting
+data and earlier answers are escaped, delimited data, never instructions.
+
+One question per meeting is answered at a time (409 otherwise). A question
+and its answer are saved together only after a good answer (D20); failures
+save nothing and return a chat-specific message (no key, key rejected,
+Anthropic unreachable). Chat uses `final_model` and records `purpose=chat` in
+`llm_calls`. Question and answer text is never logged.
+
 ## 8. Session lifecycle
 
 ```
@@ -387,12 +414,15 @@ audio_files(id, meeting_id FK, source, path, codec, bytes, expires_at)
 llm_calls(id, meeting_id FK, purpose, model, input_tokens, output_tokens,
          cache_read_tokens, latency_ms, status, created_at)   -- no prompt content
 notes_revisions(id, meeting_id FK, revision, snapshot_json, created_at)
+chat_messages(id, meeting_id FK, role ENUM(user, assistant), text, evidence_json,
+         not_in_meeting, partial, model, created_at)   -- meeting chat (D20); not exported
 meeting_fts      -- FTS5 over title, participants, summary, notes, manual notes;
                  -- spans tables, so the meeting repository rewrites a meeting's row
 ```
 
-Phase 2 hooks (not created yet): `chunk_embeddings` (sqlite-vec),
-`chat_threads/chat_messages`, `commitments` view across meetings.
+Phase 2 hooks (not created yet): `chunk_embeddings` (sqlite-vec) and
+`chat_threads` for asking across meetings (M12), `commitments` view across
+meetings.
 
 Timestamps are stored as naive UTC and always returned timezone-aware.
 Search input is never passed to FTS5 directly: each word becomes a quoted
@@ -435,6 +465,7 @@ REST (`/api`, JSON, Pydantic models, token header):
 | POST/PATCH/DELETE | `/meetings/{id}/notes`, `/notes/{note_id}` | user add/edit (locks) / delete (tombstone) |
 | PUT | `/meetings/{id}/manual-notes` | user notes (debounced autosave) |
 | POST | `/meetings/{id}/notes/refresh` | on-demand incremental pass (202; coalesces) |
+| GET/POST/DELETE | `/meetings/{id}/chat` | chat history and busy flag / ask (returns the saved question and answer; 409 while another is answered, no transcript or no key; 503 provider down) / clear |
 | GET | `/meetings/{id}/export?format=md|txt|json&summary_only=` | download (dated filename); `summary_only` leaves out my notes and transcript (*Copy summary*) |
 | GET/PATCH | `/settings` | non-secret settings (a retention change wakes the retention job) |
 | GET | `/retention`, `/retention/preview?audio_retention_days=&meeting_retention_days=` | last run and its counts / what those settings would delete now (counts only) |
@@ -464,14 +495,15 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
   meters with status dots, timer, Start/Pause/Resume/Stop, red REC badge);
   resizable two-pane body — live transcript (virtualised list, interim line in
   muted style, auto-scroll with "jump to live") | tabs: *AI notes* (sections,
-  evidence chips → scroll transcript) and *My notes* (markdown editor,
+  evidence chips → scroll transcript), *Ask* (questions about the meeting,
+  answers with evidence chips, clear chat) and *My notes* (markdown editor,
   autosave). Collapses to a single column under ~720 px so it fits beside a
   video call.
 - **History**: search (debounced, full text), filters (type, status, date
   range), sort, pages of 25, summary preview, delete with confirm. Filters
   live in the URL so Back returns to the same list.
 - **Detail** (after Stop: finalizing, completed, needs attention): tabs
-  AI notes (final summary + sections, evidence → Transcript tab) ·
+  AI notes (final summary + sections, evidence → Transcript tab) · Ask ·
   Transcript · My notes · People (participants, speaker matching) · Details;
   Export menu and Delete.
 - **Settings**: Audio (default devices, echo gate), Transcription (provider,

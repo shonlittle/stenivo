@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable
 
 import anthropic
+from anthropic.types import TextBlockParam
 from pydantic import BaseModel, ValidationError
 
 from stenivo.llm.base import (
@@ -57,8 +58,16 @@ class AnthropicProvider:
         user: str,
         output_type: type[T],
         max_tokens: int,
+        context: str = "",
     ) -> LLMResult[T]:
         client = self._client_for_key()
+        content: str | list[TextBlockParam] = user
+        if context:
+            # Repeated data first and cached; only the question after it changes.
+            content = [
+                {"type": "text", "text": context, "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": user},
+            ]
         started = time.monotonic()
         try:
             response = await client.messages.parse(
@@ -66,7 +75,7 @@ class AnthropicProvider:
                 max_tokens=max_tokens,
                 # Stable system prompt first, marked for caching.
                 system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-                messages=[{"role": "user", "content": user}],
+                messages=[{"role": "user", "content": content}],
                 output_format=output_type,
             )
         except ValidationError as exc:

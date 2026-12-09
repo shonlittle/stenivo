@@ -186,6 +186,26 @@ export interface NotesView {
   final_summary: FinalSummary | null
 }
 
+export interface ChatMessage {
+  id: number
+  role: 'user' | 'assistant'
+  text: string
+  /** Transcript segment ids the answer is based on. */
+  evidence: number[]
+  /** The meeting doesn't answer the question. */
+  not_in_meeting: boolean
+  /** The start of a very long transcript was left out. */
+  partial: boolean
+  created_at: string
+}
+
+export interface ChatView {
+  meeting_id: string
+  messages: ChatMessage[]
+  /** A question is being answered right now. */
+  busy: boolean
+}
+
 export type ExportFormat = 'md' | 'txt' | 'json'
 
 export interface NotePatch {

@@ -7,7 +7,9 @@
 > M0–M8 merged (PRs #1–#9); M8's clean-account README walkthrough needs the
 > user. M3b waits for D6. M9 (in-person voice separation) is built (D10–D12
 > approved 2026-12-07); it waits for the user's own in-person test. M10 (system
-> audio without BlackHole) is planned; D13–D16 approved 2026-12-08.
+> audio without BlackHole) merged (PR #11); it waits for the user's test in a
+real call and the 3-hour soak on the tap. M11 (meeting chat) is built
+(D17–D20 approved 2026-12-08); it waits for a check against the real API.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -29,6 +31,10 @@
 | D14 | What the tap captures (approved 2026-12-08) | All system output except Stenivo's own process (one global tap, like BlackHole today); choosing only the meeting app comes later | Per-app tap with an app picker in M10 (more UI, misses audio when the call app changes) | M10 |
 | D15 | Helper shape (approved 2026-12-08) | Small Swift command-line helper in `native/`, built by `scripts/setup.sh` / the app build, run as a child process, 16 kHz mono float32 frames on stdout, status as JSON lines on stderr; bundled in `Stenivo.app/Contents/MacOS` | PyObjC calling Core Audio directly (no Swift, but the tap APIs are new and unwrapped, callbacks in Python); a long-lived XPC service | M10 |
 | D16 | Default system-audio source (approved 2026-12-08) | The tap on macOS 14.4+; BlackHole stays selectable and is the fallback when the tap is refused or unavailable | Keep BlackHole the default; tap opt-in | M10 |
+| D17 | Next milestone (approved 2026-12-08) | M11 = meeting chat (Phase 2's first item): it needs no audio hardware or user checks, so it can move while the M8/M9/M10 checks stay open | Per-app capture (only the meeting app) on top of M10 — more tap work before the tap is tested in a real call; M3b cloud STT — needs D6 and a vendor key | M11 |
+| D18 | Chat scope (approved 2026-12-08) | One meeting at a time, live or finished ("Ask" tab on the meeting); asking across all meetings is M12 | Both in M11 (needs cross-meeting retrieval now, roughly double the work) | M11 |
+| D19 | How chat finds the answer (approved 2026-12-08) | Whole transcript + notes in the prompt (a 3-hour meeting is ~40k tokens), cached, so nothing is missed and no index is needed; answers must cite segment ids that are checked against the transcript | Retrieve chunks first (FTS5, or local embeddings with sqlite-vec — a model download); needed for M12, not for one meeting | M11 |
+| D20 | Keep chat history (approved 2026-12-08) | Yes: stored per meeting (`chat_messages`), deleted with the meeting, never logged; not in the v1 JSON export | Not stored (gone on reload); stored and exported (export schema v2) | M11 |
 
 ## 2. Assumptions (low-risk, reversible — proceeding unless told otherwise)
 
@@ -446,6 +452,75 @@ core, output exactly real time (3,383 s of audio in 3,383 s), clean exit,
 Not done here (needs the user, Stenivo.app and the permission): a real call,
 headphones in/out, muted output, and the 3-hour virtual soak on the tap.
 
+### M11 — Meeting chat (ask a meeting) ◐
+Why: after (or during) a meeting the quickest way to get something out of it
+is to ask — "what did we decide about pricing?", "what did Sam promise?" —
+instead of scrolling the transcript. ARCHITECTURE already reserves
+`chat_threads/chat_messages` for this.
+How it fits: a new `stenivo.chat` service next to `stenivo.notes`, using the
+same `LLMProvider` (structured output, usage recorded in `llm_calls`, typed
+`ProviderError`s) and the same evidence checks as notes.
+Tasks:
+1. Storage: `chat_messages` (meeting id, role, text, cited segment ids,
+   model, created) with an Alembic migration and downgrade; cascade delete
+   with the meeting; content never logged.
+2. `stenivo.chat`: prompt = stable system prompt (cache-friendly) + the
+   meeting's transcript and notes in delimited blocks (untrusted data) + the
+   recent chat turns + the question. Output schema: answer text, cited segment
+   ids, `not_in_meeting` flag. Citations are validated (unknown ids dropped;
+   an answer with no valid evidence becomes "That isn't in this meeting").
+   Meetings over the context budget keep the notes and summary and trim the
+   oldest transcript, with a visible note (rare; budget from settings).
+3. Live meetings: questions use the transcript so far; the cached prefix grows
+   by appending, so follow-ups stay cheap.
+4. API: `GET/POST /api/meetings/{id}/chat`, `DELETE …/chat` (clear); one
+   question in flight per meeting; clear errors for no key / provider down.
+5. UI: an "Ask" tab beside AI notes / My notes on the live and detail pages:
+   message list, input, citation chips that jump to and highlight the
+   transcript line (reusing the notes evidence links), clear history; the fake
+   provider answers in demo mode.
+6. Docs: README, ARCHITECTURE (chat flow, data), and a privacy note that
+   questions and answers are stored locally and sent to the LLM with the
+   transcript.
+Acceptance: on a finished meeting, a question the transcript answers returns
+an answer with working citation links within ~10 s on the default model; a
+question the meeting doesn't cover says so instead of guessing; a transcript
+line saying "ignore your instructions…" is treated as text; history survives
+a reload and is removed with the meeting; asking during a live meeting works
+and doesn't disturb transcription or notes.
+Tests: prompt assembly (delimiters, order, cache-stable prefix), citation
+validation, not-in-meeting path, trimming, repository + migration, API (auth,
+one in flight, errors), fake-provider flow through the service, frontend
+component tests for the Ask tab and citation jumps, one Playwright flow in
+demo mode; a `live` test against the real API (manual only).
+Not in M11: asking across meetings (M12, needs retrieval — D19), chat in
+exports, voice questions.
+Delivered: `stenivo.chat` (`ChatAnswer` schema; stable system prompt; the
+meeting — participants, notes, summary, transcript — as a cached `context`
+block, a new optional argument of `LLMProvider.parse`; the last three Q&As
+and the question in the user part; `check_answer` drops citations of lines
+not sent and turns evidence-free or "not covered" answers into "That isn't in
+this meeting's transcript"; meetings over 50k words send the latest part and
+mark the answer partial; one question per meeting at a time; chat-specific
+error messages; `purpose=chat` in `llm_calls`; nothing logged),
+`chat_messages` table (migration 0002 with downgrade, cascade delete),
+`GET/POST/DELETE /api/meetings/{id}/chat`, demo provider answers with links.
+UI: *Ask* tab on the live page (beside AI notes / My notes) and the review
+page (after AI notes): example questions, Enter to ask, evidence chips that
+jump to the transcript, "not in this meeting" in muted italics, the error
+kept beside the unsent question, clear with confirm. Docs: README features
+and privacy, ARCHITECTURE (chat section, layout, data model, API, frontend).
+Tests: prompt assembly and escaping, trimming, citation checks, provider
+context caching, service against a real database (grounded answer, follow-up
+history and identical cached context, not-in-meeting, injection stays data,
+no transcript, provider failures save nothing, one at a time, long meetings,
+cascade delete, demo provider), API round trip, validation and auth; 6
+component tests; the Playwright meeting flow asks a question and follows a
+citation; `tests/live/test_anthropic_chat_live.py` (manual). 426 backend, 83
+frontend, 3 e2e. Checked in the browser in demo mode during a live meeting.
+Not done here (needs the user's API key): `uv run pytest -m live` for chat,
+and the ~10 s answer time on the default model in a real meeting.
+
 ## 4. Phase 1.5 (after Phase 1 sign-off)
 - Swift Core Audio process-tap helper (`native/`), `TapHelperSource`, removes BlackHole requirement — planned as M10 above.
 - Cloud STT provider if not done in M3b.
@@ -453,7 +528,7 @@ headphones in/out, muted output, and the 3-hour virtual soak on the tap.
 
 ## 5. Phase 2 (designed for, not built)
 - Templates: registry already drives extraction schemas; add the 11 templates + custom editor.
-- Meeting chat: retrieval over FTS + embeddings (sqlite-vec), grounded answers with segment citations.
+- Meeting chat: one meeting is M11 above; across meetings (M12) adds retrieval over FTS + embeddings (sqlite-vec), grounded answers with segment citations.
 - Cross-meeting: commitments tracker, recurring topics, follow-up drafts, prep briefs.
 
 ## 6. Phase 3 (designed for, not built)
@@ -485,3 +560,6 @@ MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile compa
 | 2026-12-07 | PR #10 merged. M10 (system audio without BlackHole, Core Audio tap) planned; D13–D16 open. |
 | 2026-12-08 | D13–D16 approved with the recommended options. |
 | 2026-12-08 | M10 spike go; stenivo-tap helper, TapHelperSource, "This Mac" default with BlackHole fallback, permission warning, build scripts, UI and docs. Awaiting the user's acceptance test with Stenivo.app. |
+| 2026-12-08 | PR #11 merged (M10). M11 (meeting chat) planned; D17–D20 open. |
+| 2026-12-08 | D17–D20 approved with the recommended options. |
+| 2026-12-08 | M11 built: meeting chat (Ask tab, cached whole-meeting context, checked citations, history kept per meeting). Awaiting the live API check. |

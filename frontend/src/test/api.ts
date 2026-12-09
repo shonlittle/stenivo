@@ -19,7 +19,7 @@ export function mockApi(routes: Record<string, Handler | object>) {
     if (!key) throw new Error(`Unmocked request: ${method} ${url}`)
     const route = routes[key]
     const data = typeof route === 'function' ? (route as Handler)(init, url) : route
-    return Response.json(data)
+    return data instanceof Response ? data : Response.json(data)
   })
   return { spy, calls }
 }

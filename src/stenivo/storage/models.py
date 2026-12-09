@@ -248,6 +248,22 @@ class NotesRevision(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
+class ChatMessage(Base):
+    """A question the user asked about a meeting, or the answer to it (D20)."""
+
+    __tablename__ = "chat_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    meeting_id: Mapped[str] = mapped_column(_meeting_fk(), index=True)
+    role: Mapped[str] = mapped_column(String(16))  # "user" | "assistant"
+    text: Mapped[str] = mapped_column(Text)
+    evidence_json: Mapped[list[int]] = mapped_column(JSON, default=list)  # cited segment ids
+    not_in_meeting: Mapped[bool] = mapped_column(Boolean, default=False)
+    partial: Mapped[bool] = mapped_column(Boolean, default=False)  # transcript was trimmed
+    model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
 class AudioFile(Base):
     __tablename__ = "audio_files"
 

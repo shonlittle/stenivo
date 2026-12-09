@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel
 
+from stenivo.chat.schemas import ChatAnswer
 from stenivo.domain.enums import NoteKind
 from stenivo.llm.base import LLMResult, ProviderError, Usage
 from stenivo.notes.schemas import ChunkDigest, FinalNotes, NewItem, NotesDelta
@@ -29,6 +30,7 @@ class Request:
     system: str
     user: str
     max_tokens: int
+    context: str = ""
 
 
 class ScriptedLLMProvider:
@@ -51,8 +53,9 @@ class ScriptedLLMProvider:
         user: str,
         output_type: type[T],
         max_tokens: int,
+        context: str = "",
     ) -> LLMResult[T]:
-        self.requests.append(Request(model, system, user, max_tokens))
+        self.requests.append(Request(model, system, user, max_tokens, context))
         if self.latency_s:
             await asyncio.sleep(self.latency_s)
         if not self._steps:
@@ -60,7 +63,7 @@ class ScriptedLLMProvider:
         step = self._steps.pop(0)
         if isinstance(step, ProviderError):
             raise step
-        output = step if isinstance(step, BaseModel) else step(system, user)
+        output = step if isinstance(step, BaseModel) else step(system, context + user)
         return LLMResult(
             output=output_type.model_validate(output.model_dump()),
             model=model,
@@ -96,7 +99,10 @@ class DemoLLMProvider:
         user: str,
         output_type: type[T],
         max_tokens: int,
+        context: str = "",
     ) -> LLMResult[T]:
+        if output_type is ChatAnswer:
+            return await self._chat(context, output_type)
         lines = _LINE.findall(user)
         if output_type is FinalNotes or output_type is ChunkDigest:
             return await self._final(user, lines, output_type)
@@ -122,6 +128,28 @@ class DemoLLMProvider:
             output=output_type.model_validate(delta.model_dump()),
             model="demo",
             usage=Usage(input_tokens=len(user) // 4, output_tokens=60),
+            latency_ms=200,
+        )
+
+    async def _chat[T: BaseModel](self, context: str, output_type: type[T]) -> LLMResult[T]:
+        """Cite the first and last lines, so the citation links can be tried."""
+        lines = _LINE.findall(context)
+        ids = [int(lines[0][0]), int(lines[-1][0])] if lines else []
+        answer = ChatAnswer(
+            answer=(
+                f"Demo answer: this meeting has {len(lines)} transcript lines, from "
+                f"{lines[0][1]} to {lines[-1][1]}. A real answer needs an Anthropic API key."
+                if lines
+                else "Demo answer: there is no transcript yet."
+            ),
+            evidence=sorted(set(ids)),
+            not_in_meeting=not lines,
+        )
+        await asyncio.sleep(0.2)
+        return LLMResult(
+            output=output_type.model_validate(answer.model_dump()),
+            model="demo",
+            usage=Usage(input_tokens=len(context) // 4, output_tokens=40),
             latency_ms=200,
         )
 

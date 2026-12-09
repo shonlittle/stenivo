@@ -5,6 +5,7 @@ import { Group, Panel, Separator } from 'react-resizable-panels'
 import { useLocation, useNavigate, useParams } from 'react-router'
 
 import { AiNotesPanel } from '../components/AiNotesPanel'
+import { ChatPanel } from '../components/ChatPanel'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { ConsentDialog } from '../components/ConsentDialog'
 import { ExportMenu } from '../components/ExportMenu'
@@ -36,11 +37,12 @@ import {
   type SourceName,
 } from '../lib/types'
 
-type TabKey = 'transcript' | 'ai' | 'notes' | 'people' | 'details'
+type TabKey = 'transcript' | 'ai' | 'ask' | 'notes' | 'people' | 'details'
 
 const TAB_LABELS: Record<TabKey, string> = {
   transcript: 'Transcript',
   ai: 'AI notes',
+  ask: 'Ask',
   notes: 'My notes',
   people: 'People',
   details: 'Details',
@@ -48,7 +50,8 @@ const TAB_LABELS: Record<TabKey, string> = {
 
 /** After recording ends the page becomes a tabbed review of the meeting. */
 const REVIEW = new Set<MeetingStatus>(['finalizing', 'completed', 'needs_attention'])
-const REVIEW_TABS: TabKey[] = ['ai', 'transcript', 'notes', 'people', 'details']
+const REVIEW_TABS: TabKey[] = ['ai', 'ask', 'transcript', 'notes', 'people', 'details']
+const SIDE_TABS: TabKey[] = ['ai', 'ask', 'notes']
 
 const SOURCES_BY_MODE: Record<string, SourceName[]> = {
   virtual: ['mic', 'system'],
@@ -176,6 +179,7 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
     />
   )
   const notes = <ManualNotes meetingId={meeting.id} initial={meeting.manual_notes} />
+  const ask = <ChatPanel meetingId={meeting.id} segmentStart={segmentStart} onJump={jump} />
   const aiNotes = (
     <AiNotesPanel
       notes={state.notes}
@@ -188,6 +192,9 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
       onDelete={onDelete}
     />
   )
+
+  const sideTab: TabKey = SIDE_TABS.includes(tab) ? tab : 'ai'
+  const sidePanel = (key: TabKey) => (key === 'ask' ? ask : key === 'notes' ? notes : aiNotes)
 
   return (
     <div className="-m-6 flex h-[calc(100%+3rem)] flex-col">
@@ -271,6 +278,7 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
               {
                 {
                   ai: aiNotes,
+                  ask,
                   transcript,
                   notes,
                   people: (
@@ -283,9 +291,9 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
           </div>
         ) : narrow ? (
           <div className="flex h-full flex-col">
-            <Tabs id="narrow" tabs={['transcript', 'ai', 'notes']} tab={tab} onChange={setTab} />
+            <Tabs id="narrow" tabs={['transcript', ...SIDE_TABS]} tab={tab} onChange={setTab} />
             <div {...panelProps('narrow', tab)} className="min-h-0 flex-1">
-              {tab === 'transcript' ? transcript : tab === 'ai' ? aiNotes : notes}
+              {tab === 'transcript' ? transcript : sidePanel(tab)}
             </div>
           </div>
         ) : (
@@ -296,17 +304,9 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
             <Separator className="w-1 bg-border transition-colors hover:bg-accent" />
             <Panel defaultSize="42" minSize="25">
               <div className="flex h-full flex-col">
-                <Tabs
-                  id="side"
-                  tabs={['ai', 'notes']}
-                  tab={tab === 'notes' ? 'notes' : 'ai'}
-                  onChange={setTab}
-                />
-                <div
-                  {...panelProps('side', tab === 'notes' ? 'notes' : 'ai')}
-                  className="min-h-0 flex-1"
-                >
-                  {tab === 'notes' ? notes : aiNotes}
+                <Tabs id="side" tabs={SIDE_TABS} tab={sideTab} onChange={setTab} />
+                <div {...panelProps('side', sideTab)} className="min-h-0 flex-1">
+                  {sidePanel(sideTab)}
                 </div>
               </div>
             </Panel>

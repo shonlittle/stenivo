@@ -17,6 +17,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from stenivo import __version__
 from stenivo.api.routes import (
+    chat,
     devices,
     export,
     meetings,
@@ -30,6 +31,7 @@ from stenivo.api.routes import (
 from stenivo.api.routes import settings as settings_routes
 from stenivo.api.security import ALLOWED_HOSTS, TokenAuthMiddleware
 from stenivo.audio.backend import AudioBackend
+from stenivo.chat.service import ChatError
 from stenivo.config import Settings, ensure_data_dirs
 from stenivo.domain.session import InvalidTransitionError
 from stenivo.secrets import SecretStore, SecretStoreError
@@ -112,6 +114,7 @@ def create_app(
         transcription.router,
         session.router,
         notes.router,
+        chat.router,
         export.router,
         retention.router,
     ):
@@ -133,6 +136,13 @@ def _install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(InvalidTransitionError, handler(409))
     app.add_exception_handler(InvalidReferenceError, handler(422))
     app.add_exception_handler(SecretStoreError, handler(503))
+
+    async def chat_error(_: Request, exc: Exception) -> Response:
+        if not isinstance(exc, ChatError):  # pragma: no cover - registered for ChatError only
+            raise exc
+        return JSONResponse({"detail": str(exc), "code": exc.code}, status_code=exc.status_code)
+
+    app.add_exception_handler(ChatError, chat_error)
 
 
 def _mount_frontend(app: FastAPI, settings: Settings) -> None:

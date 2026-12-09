@@ -83,6 +83,27 @@ async def test_caches_the_system_prompt_and_reports_usage(
     assert messages.kwargs["model"] == "claude-opus-5-5"
 
 
+async def test_context_goes_first_and_is_cached(monkeypatch: pytest.MonkeyPatch) -> None:
+    messages = FakeMessages(response(parsed=NotesDelta(rolling_summary="ok")))
+    await provider_with(messages, monkeypatch).parse(
+        model="claude-opus-5-5",
+        system="SYSTEM",
+        context="TRANSCRIPT",
+        user="QUESTION",
+        output_type=NotesDelta,
+        max_tokens=1000,
+    )
+    assert messages.kwargs["messages"] == [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "TRANSCRIPT", "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": "QUESTION"},
+            ],
+        }
+    ]
+
+
 @pytest.mark.parametrize("stop", ["refusal", "max_tokens"])
 async def test_unusable_answers_are_bad_output(stop: str, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(BadOutputError) as info:
