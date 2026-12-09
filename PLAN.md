@@ -9,7 +9,9 @@
 > approved 2026-12-07); it waits for the user's own in-person test. M10 (system
 > audio without BlackHole) merged (PR #11); it waits for the user's test in a
 real call and the 3-hour soak on the tap. M11 (meeting chat) is built
-(D17–D20 approved 2026-12-08); it waits for a check against the real API.
+(D17–D20 approved 2026-12-08, PR #12 merged); it waits for a check against
+the real API. M12 (ask across meetings) is built (D21–D24 approved 2026-12-09); it
+waits for a check against the real API.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -35,6 +37,10 @@ real call and the 3-hour soak on the tap. M11 (meeting chat) is built
 | D18 | Chat scope (approved 2026-12-08) | One meeting at a time, live or finished ("Ask" tab on the meeting); asking across all meetings is M12 | Both in M11 (needs cross-meeting retrieval now, roughly double the work) | M11 |
 | D19 | How chat finds the answer (approved 2026-12-08) | Whole transcript + notes in the prompt (a 3-hour meeting is ~40k tokens), cached, so nothing is missed and no index is needed; answers must cite segment ids that are checked against the transcript | Retrieve chunks first (FTS5, or local embeddings with sqlite-vec — a model download); needed for M12, not for one meeting | M11 |
 | D20 | Keep chat history (approved 2026-12-08) | Yes: stored per meeting (`chat_messages`), deleted with the meeting, never logged; not in the v1 JSON export | Not stored (gone on reload); stored and exported (export schema v2) | M11 |
+| D21 | Next milestone (approved 2026-12-09) | M12 = ask across meetings (the rest of Phase 2's chat item); like M11 it needs no audio hardware or user checks | Templates (the 11 Phase 2 templates + custom editor); per-app capture on the tap (still untested in a real call); M3b cloud STT (needs D6) | M12 |
+| D22 | How M12 finds the meetings (approved 2026-12-09) | The existing FTS5 index, no new model: a small first call turns the question into a few search queries and an optional date range; we search segments and meeting fields, then send the best meetings' summaries plus the matching lines with a few neighbours each (budget ~30k words) to the answer call | Local embeddings with sqlite-vec (finds paraphrases FTS misses, but a model download, an index to build and keep in sync, a native extension); hybrid FTS + embeddings (best recall, most work); no planning call, just the question's words (cheaper, misses synonyms and dates like "last week") | M12 |
+| D23 | Where you ask, and history (approved 2026-12-09) | A new *Ask* page in the top navigation; conversations kept as threads (`chat_threads`, a list on the side, rename/delete), never logged, not exported | One running conversation, no threads; not stored (gone on reload) | M12 |
+| D24 | Which meetings it searches (approved 2026-12-09) | All finished meetings by default, with optional filters reusing History's (date range, meeting type); live and deleted meetings excluded | Always everything, no filters; let the user pick meetings by hand | M12 |
 
 ## 2. Assumptions (low-risk, reversible — proceeding unless told otherwise)
 
@@ -521,6 +527,98 @@ frontend, 3 e2e. Checked in the browser in demo mode during a live meeting.
 Not done here (needs the user's API key): `uv run pytest -m live` for chat,
 and the ~10 s answer time on the default model in a real meeting.
 
+### M12 — Ask across meetings ◐
+Why: the questions that matter most often span meetings — "what did we
+decide about pricing last month?", "when did Sam first raise the outage?",
+"what have I promised Dana?" — and the History search only finds words, not
+answers.
+How it fits: `stenivo.chat` grows a library mode next to the per-meeting
+one. Same `LLMProvider`, `llm_calls` usage, typed errors, evidence checks and
+"not in your meetings" fallback as M11; retrieval uses the FTS5 index from M1
+(D22), so nothing new is downloaded or indexed.
+Tasks:
+1. Storage: `chat_threads` (id, title, filters, created/updated) and library
+   messages (thread id, role, text, cited meeting + segment ids, flags, model)
+   with an Alembic migration and downgrade; deleting a meeting drops its
+   citations from old answers (the answer text stays, marked "a source was
+   deleted"); content never logged.
+2. Search planning: a short structured call (incremental model) turns the
+   question plus the last few turns into up to 5 FTS queries and an optional
+   date range ("last week" resolved against today, passed in the user part so
+   the system prompt stays cache-stable). Queries go through `storage/fts.py`
+   quoting, never raw into FTS5.
+3. Retrieval: rank segments (`transcript_fts`) and meeting fields
+   (`meeting_fts`) with bm25, apply the D24 filters, keep the top meetings
+   (cap ~12); for each, its title, date, participants, summary, and the
+   matching lines with 2 neighbours either side, merged when they overlap,
+   within a ~30k-word budget split fairly between meetings. Pure,
+   tested functions; no I/O in the ranking/packing step.
+4. Answer: final model, the packed meetings in delimited blocks (untrusted
+   data), answer text + citations of (meeting id, segment id) + a
+   `not_in_meetings` flag; citations are checked against the lines actually
+   sent; an evidence-free answer becomes "I couldn't find that in your
+   meetings."
+5. API: `GET/POST /api/chat/threads`, `GET/PATCH/DELETE /api/chat/threads/{id}`,
+   `POST /api/chat/threads/{id}/messages`; one question in flight per thread;
+   same error codes as M11.
+6. UI: *Ask* in the top navigation: thread list (new, rename, delete with
+   confirm), message list, filters (date range, meeting type), input; each
+   answer lists its source meetings, and citation chips open the meeting at
+   that line (`/meetings/{id}?segment={sid}` — the meeting page gains this
+   deep link and scrolls/highlights it); the demo provider answers.
+7. Docs: README, ARCHITECTURE (retrieval flow, data model, API, the
+   `chunk_embeddings` hook stays for later), privacy note that the matching
+   lines of several meetings are sent to the LLM per question.
+Acceptance: with ~20 finished meetings, a question answered in one or two of
+them returns an answer citing the right meetings within ~15 s on the default
+model; a paraphrased question ("money" for "budget") still finds it in most
+cases (planning call); a date phrase narrows the search; a question nothing
+covers says so; an injected "ignore your instructions" line stays data;
+threads survive a reload; deleting a meeting removes its citations.
+Tests: planning schema and prompt (cache-stable prefix, dates in the user
+part), FTS query building and escaping, ranking and packing (budget, fairness,
+neighbour merging, filters), citation checks across meetings, repository +
+migration, service with the fake provider against a real database seeded with
+synthetic meetings, API (auth, one in flight, errors), meeting-page deep link,
+component tests for the Ask page, one Playwright flow in demo mode, a `live`
+test (manual only).
+Not in M12: embeddings (D22 alternative; the `chunk_embeddings` hook stays),
+commitments tracker and other cross-meeting views, chat in exports, voice
+questions.
+Delivered: `chat_threads` + `chat_thread_messages` (migration 0003 with
+downgrade; citations are segment ids without a foreign key, dropped when read
+once their meeting is gone, and the answer marked *sources deleted*);
+`storage.fts.to_fts_any` (any-word, stopwords dropped, quoted terms);
+`LibrarySearch` over finished meetings within a UTC window and type;
+`chat.retrieval` (pure: date scope from thread filters ∩ planned dates in
+local days, meeting ranking, matching lines ± 2 merged, summaries shortened,
+a 30k-word budget shared round-robin, *partial* when anything is left out);
+`chat.library_prompts` (planning and answer prompts, stable system prompts,
+today's date in the user part, meetings in escaped `<meeting>` blocks);
+`LibraryChatService` (plan on the incremental model, search, pack, answer on
+the final model, citation check, "I couldn't find that in your meetings",
+answer call skipped when nothing matches, one question per thread, the
+meeting-chat error messages, `library_plan` / `library_chat` in `llm_calls`,
+nothing logged); `/api/chat/threads` routes; demo provider plans with the
+question and cites a line from each matching meeting. UI: *Ask* in the
+sidebar — conversation list, rename and delete with confirm, date and type
+filters saved on the thread, answers with source meetings and timestamp links
+to `/meetings/{id}?segment={sid}` (the meeting page opens the transcript
+there and highlights the line). Docs: README features and privacy,
+ARCHITECTURE (retrieval flow, layout, data model, API, frontend). Tests: FTS
+query building, date scope, ranking, windows, packing, citation checks and
+prompts (27 unit); service against a real database with synthetic meetings —
+cross-meeting citations, planned synonyms, no match skips the answer call,
+unsupported answers, question dates, thread filters, live meetings left out,
+deleted sources, follow-ups, injection stays data, provider failures save
+nothing, one at a time, thread CRUD, demo provider — and the API round trip,
+validation and auth (16 integration); 5 component tests; the Playwright
+history flow asks across meetings and follows a citation into the
+transcript; `tests/live/test_anthropic_library_live.py` (manual). 469
+backend, 88 frontend, 3 e2e.
+Not done here (needs the user's API key): `uv run pytest -m live` for the
+planner and answers, and the ~15 s answer time with ~20 real meetings.
+
 ## 4. Phase 1.5 (after Phase 1 sign-off)
 - Swift Core Audio process-tap helper (`native/`), `TapHelperSource`, removes BlackHole requirement — planned as M10 above.
 - Cloud STT provider if not done in M3b.
@@ -563,3 +661,6 @@ MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile compa
 | 2026-12-08 | PR #11 merged (M10). M11 (meeting chat) planned; D17–D20 open. |
 | 2026-12-08 | D17–D20 approved with the recommended options. |
 | 2026-12-08 | M11 built: meeting chat (Ask tab, cached whole-meeting context, checked citations, history kept per meeting). Awaiting the live API check. |
+| 2026-12-09 | PR #12 merged (M11). M12 (ask across meetings) planned; D21–D24 open. |
+| 2026-12-09 | D21–D24 approved with the recommended options. |
+| 2026-12-09 | M12 built: Ask page across finished meetings (search planning, FTS retrieval, fair packing, checked citations, threads, segment deep links). Awaiting the live API check. |

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel
 
-from stenivo.chat.schemas import ChatAnswer
+from stenivo.chat.schemas import ChatAnswer, LibraryAnswer, SearchPlan
 from stenivo.domain.enums import NoteKind
 from stenivo.llm.base import LLMResult, ProviderError, Usage
 from stenivo.notes.schemas import ChunkDigest, FinalNotes, NewItem, NotesDelta
@@ -73,6 +73,9 @@ class ScriptedLLMProvider:
 
 
 _LINE = re.compile(r"^\[seg:(\d+) (\d\d:\d\d:\d\d) ([^\]]*)\] (.*)$", re.MULTILINE)
+_QUESTION = re.compile(r"<question>\n(.*?)\n</question>", re.DOTALL)
+_MEETING = re.compile(r"<meeting>\n(.*?)\n</meeting>", re.DOTALL)
+_TITLE = re.compile(r"^Title: (.*)$", re.MULTILINE)
 
 
 _DEMO_KINDS = (
@@ -103,6 +106,10 @@ class DemoLLMProvider:
     ) -> LLMResult[T]:
         if output_type is ChatAnswer:
             return await self._chat(context, output_type)
+        if output_type is SearchPlan:
+            return await self._plan(user, output_type)
+        if output_type is LibraryAnswer:
+            return await self._library(user, output_type)
         lines = _LINE.findall(user)
         if output_type is FinalNotes or output_type is ChunkDigest:
             return await self._final(user, lines, output_type)
@@ -150,6 +157,43 @@ class DemoLLMProvider:
             output=output_type.model_validate(answer.model_dump()),
             model="demo",
             usage=Usage(input_tokens=len(context) // 4, output_tokens=40),
+            latency_ms=200,
+        )
+
+    async def _plan[T: BaseModel](self, user: str, output_type: type[T]) -> LLMResult[T]:
+        """Search for the question as asked, so the demo finds lines that share its words."""
+        found = _QUESTION.search(user)
+        plan = SearchPlan(queries=[found.group(1)] if found else [], date_from=None, date_to=None)
+        return LLMResult(
+            output=output_type.model_validate(plan.model_dump()),
+            model="demo",
+            usage=Usage(input_tokens=len(user) // 4, output_tokens=20),
+            latency_ms=0,
+        )
+
+    async def _library[T: BaseModel](self, user: str, output_type: type[T]) -> LLMResult[T]:
+        """Cite the first line shown from each of up to three meetings."""
+        firsts: list[int] = []
+        titles: list[str] = []
+        for block in _MEETING.findall(user):
+            lines = _LINE.findall(block)
+            title = _TITLE.search(block)
+            if lines and title:
+                firsts.append(int(lines[0][0]))
+                titles.append(title.group(1))
+        answer = LibraryAnswer(
+            answer=(
+                f"Demo answer: matching lines were found in {len(titles)} meeting(s), "
+                f"including {', '.join(titles[:3])}. A real answer needs an Anthropic API key."
+            ),
+            evidence=firsts[:3],
+            not_found=not firsts,
+        )
+        await asyncio.sleep(0.2)
+        return LLMResult(
+            output=output_type.model_validate(answer.model_dump()),
+            model="demo",
+            usage=Usage(input_tokens=len(user) // 4, output_tokens=40),
             latency_ms=200,
         )
 

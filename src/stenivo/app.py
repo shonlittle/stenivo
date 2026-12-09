@@ -20,6 +20,7 @@ from stenivo.api.routes import (
     chat,
     devices,
     export,
+    library_chat,
     meetings,
     notes,
     retention,
@@ -115,6 +116,7 @@ def create_app(
         session.router,
         notes.router,
         chat.router,
+        library_chat.router,
         export.router,
         retention.router,
     ):

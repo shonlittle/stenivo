@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router'
 
 import { AppShell } from './components/AppShell'
+import { AskPage } from './pages/AskPage'
 import { HistoryPage } from './pages/HistoryPage'
 import { MeetingPage } from './pages/MeetingPage'
 import { NewMeetingPage } from './pages/NewMeetingPage'
@@ -17,6 +18,8 @@ export function App() {
         <Route path="meetings/:id/live" element={<MeetingPage />} />
         <Route path="meetings/:id" element={<MeetingPage />} />
         <Route path="meetings" element={<HistoryPage />} />
+        <Route path="ask/:threadId" element={<AskPage />} />
+        <Route path="ask" element={<AskPage />} />
         <Route path="templates" element={<TemplatesPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route
