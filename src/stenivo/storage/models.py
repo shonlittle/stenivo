@@ -264,6 +264,40 @@ class ChatMessage(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
+class ChatThread(Base):
+    """A conversation across meetings (M12, D23). Titles and filters only; no content."""
+
+    __tablename__ = "chat_threads"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    filters_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class ChatThreadMessage(Base):
+    """A question asked across meetings, or its answer (M12).
+
+    Citations are segment ids with no foreign key: when a meeting is deleted,
+    its segments go and the citations to them are dropped when read.
+    """
+
+    __tablename__ = "chat_thread_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    thread_id: Mapped[str] = mapped_column(
+        ForeignKey("chat_threads.id", ondelete="CASCADE"), index=True
+    )
+    role: Mapped[str] = mapped_column(String(16))  # "user" | "assistant"
+    text: Mapped[str] = mapped_column(Text)
+    evidence_json: Mapped[list[int]] = mapped_column(JSON, default=list)  # cited segment ids
+    not_found: Mapped[bool] = mapped_column(Boolean, default=False)
+    partial: Mapped[bool] = mapped_column(Boolean, default=False)  # more matched than was sent
+    model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
 class AudioFile(Base):
     __tablename__ = "audio_files"
 

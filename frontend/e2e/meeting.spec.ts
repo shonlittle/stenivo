@@ -111,6 +111,24 @@ test('find a meeting in history, name its speakers, export and delete it', async
   await page.getByRole('button', { name: 'Stop' }).click()
   await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 })
 
+  // Ask across meetings (demo provider): a citation opens the meeting at that line.
+  await page.getByRole('link', { name: 'Ask', exact: true }).click()
+  await page.getByLabel('Your question').fill('Which speech was recorded?')
+  await page.getByRole('button', { name: 'Ask', exact: true }).click()
+  const answer = page.getByTestId('library-answer')
+  await expect(answer).toContainText('Demo answer', { timeout: 15_000 })
+  await expect(page).toHaveURL(/\/ask\/[\w-]+$/)
+  await expect(page.getByRole('navigation', { name: 'Conversations' })).toContainText(
+    'Which speech was recorded?',
+  )
+  await answer.getByRole('link', { name: /^Open E2E retro at / }).click()
+  await expect(page).toHaveURL(/\/meetings\/[\w-]+\?segment=\d+$/)
+  await expect(page.getByRole('tab', { name: 'Transcript' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  )
+  await expect(transcript.locator('[data-segment-id].ring-1')).toBeVisible()
+
   // Find it in Meeting History by searching its title.
   await page.getByRole('link', { name: 'Meeting History' }).click()
   await page.getByRole('searchbox').fill('retro')

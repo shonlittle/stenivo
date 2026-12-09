@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Loader2, Trash2, WifiOff } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { Group, Panel, Separator } from 'react-resizable-panels'
-import { useLocation, useNavigate, useParams } from 'react-router'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 
 import { AiNotesPanel } from '../components/AiNotesPanel'
 import { ChatPanel } from '../components/ChatPanel'
@@ -136,6 +136,17 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
   const jump = (segmentId: number) => {
     if (narrow || review) setTab('transcript')
     setHighlight({ id: segmentId })
+  }
+
+  // ?segment=N (a citation from Ask) opens the transcript at that line once it has loaded.
+  // Adjusted during render rather than in an effect, so there is no extra render pass.
+  const [params] = useSearchParams()
+  const linked = Number(params.get('segment')) || null
+  const [linkShown, setLinkShown] = useState<number | null>(null)
+  if (linked !== null && linkShown !== linked && startById.has(linked)) {
+    setLinkShown(linked)
+    if (narrow || review) setTab('transcript')
+    setHighlight({ id: linked })
   }
 
   const remove = async () => {

@@ -116,10 +116,13 @@ src/stenivo/
     scheduler.py          # NotesTrigger: time/word thresholds, coalescing, backoff
     service.py            # NotesService: per-meeting runner, passes, ledger, events
     finalize.py           # Finalizer: post-meeting consolidation & summary (map-reduce when long)
-  chat/                   # meeting chat (M11): ask one meeting
-    schemas.py            # ChatAnswer (answer, evidence, not_in_meeting)
+  chat/                   # meeting chat (M11): ask one meeting; ask across meetings (M12)
+    schemas.py            # ChatAnswer; SearchPlan and LibraryAnswer (M12)
     prompts.py            # stable system prompt, cached meeting context, history + question
     service.py            # ChatService: one question at a time, citation check, ledger
+    retrieval.py          # M12, pure: rank meetings, matching lines + neighbours, fair word budget
+    library_prompts.py    # M12: planning and answer prompts (dates in the user part)
+    library.py            # LibraryChatService: plan → FTS search → pack → answer → check
   templates/              # template registry; "general" seeded in Phase 1
   session/
     controller.py         # SessionController finite-state machine
@@ -128,6 +131,7 @@ src/stenivo/
   storage/
     db.py models.py fts.py errors.py
     meetings.py templates.py settings_store.py retention.py chat.py
+    library_chat.py       # threads + LibrarySearch (FTS over finished meetings)
     migrations/           # Alembic
   export/
     model.py              # MeetingExport (JSON schema v1, committed in schemas/)
@@ -135,8 +139,8 @@ src/stenivo/
   secrets.py              # Keychain (keyring) store + write-only Credentials
   api/
     deps.py auth.py
-    routes/ meetings.py session.py notes.py chat.py export.py devices.py settings.py
-            templates.py retention.py
+    routes/ meetings.py session.py notes.py chat.py library_chat.py export.py
+            devices.py settings.py templates.py retention.py
     ws.py
   session/power.py        # keep-awake while recording (caffeinate), sleep detection
   desktop.py              # stenivo-app: server thread + pywebview window (on top, title)
@@ -353,6 +357,41 @@ save nothing and return a chat-specific message (no key, key rejected,
 Anthropic unreachable). Chat uses `final_model` and records `purpose=chat` in
 `llm_calls`. Question and answer text is never logged.
 
+### Asking across meetings (M12, D21–D24)
+
+The *Ask* page answers questions across all finished meetings (live ones are
+left out), optionally narrowed by a date range and a meeting type (D24). There
+is no embedding index (D22); each question takes two model calls around the
+FTS5 index from M1:
+
+1. **Plan** (`incremental_model`, `purpose=library_plan`): the question and the
+   last three questions and answers become `SearchPlan` — up to five short
+   keyword searches (synonyms, the words people would have said) and an
+   optional date range for phrases like "last week". Today's date is in the
+   user part, so the system prompt stays cache-stable.
+2. **Search** (local): each search, plus the question's own words, becomes an
+   any-word FTS query (`storage.fts.to_fts_any`: stopwords dropped, every term
+   quoted, never raw MATCH syntax) over `transcript_fts` and `meeting_fts`,
+   within the thread's filters intersected with the planned dates (local
+   days). `chat.retrieval` ranks meetings (best three lines + 2× meeting-field
+   matches), keeps the top 12, and for each one takes its summary (shortened
+   to 300 words) and the matching lines with two neighbours either side,
+   merged when they touch. A ~30k-word budget is shared round-robin so one
+   long meeting can't crowd out the rest; leaving anything out marks the
+   answer *partial*. When nothing matches, the answer call is skipped.
+3. **Answer** (`final_model`, `purpose=library_chat`): each meeting is a
+   `<meeting>` block (title, local date, type, participants, summary, lines
+   with `…` between passages). `LibraryAnswer` citations are checked against
+   the lines sent; no remaining evidence means "I couldn't find that in your
+   meetings."
+
+Conversations are threads (D23): titled from the first question, renamable,
+deletable; one question per thread at a time. Citations are stored as segment
+ids without a foreign key: when a meeting is deleted, its citations drop out
+the next time the thread is read and the answer is marked *sources deleted*.
+Failures save nothing and use the same messages as meeting chat. Content is
+never logged; `llm_calls` rows have no meeting id.
+
 ## 8. Session lifecycle
 
 ```
@@ -416,13 +455,16 @@ llm_calls(id, meeting_id FK, purpose, model, input_tokens, output_tokens,
 notes_revisions(id, meeting_id FK, revision, snapshot_json, created_at)
 chat_messages(id, meeting_id FK, role ENUM(user, assistant), text, evidence_json,
          not_in_meeting, partial, model, created_at)   -- meeting chat (D20); not exported
+chat_threads(id, title, filters_json, created_at, updated_at)   -- asking across meetings (D23)
+chat_thread_messages(id, thread_id FK, role, text, evidence_json, not_found, partial,
+         model, created_at)   -- citations are segment ids, no FK (dropped when read once gone)
 meeting_fts      -- FTS5 over title, participants, summary, notes, manual notes;
                  -- spans tables, so the meeting repository rewrites a meeting's row
 ```
 
-Phase 2 hooks (not created yet): `chunk_embeddings` (sqlite-vec) and
-`chat_threads` for asking across meetings (M12), `commitments` view across
-meetings.
+Phase 2 hooks (not created yet): `chunk_embeddings` (sqlite-vec) if FTS
+search proves too literal for asking across meetings, `commitments` view
+across meetings.
 
 Timestamps are stored as naive UTC and always returned timezone-aware.
 Search input is never passed to FTS5 directly: each word becomes a quoted
@@ -466,6 +508,9 @@ REST (`/api`, JSON, Pydantic models, token header):
 | PUT | `/meetings/{id}/manual-notes` | user notes (debounced autosave) |
 | POST | `/meetings/{id}/notes/refresh` | on-demand incremental pass (202; coalesces) |
 | GET/POST/DELETE | `/meetings/{id}/chat` | chat history and busy flag / ask (returns the saved question and answer; 409 while another is answered, no transcript or no key; 503 provider down) / clear |
+| GET/POST | `/chat/threads` | conversations across meetings, most recent first / create (title, filters) |
+| GET/PATCH/DELETE | `/chat/threads/{id}` | messages with resolved citations and sources, busy flag / rename or change filters / delete |
+| POST | `/chat/threads/{id}/messages` | ask across meetings (returns the saved question and answer; same errors as meeting chat) |
 | GET | `/meetings/{id}/export?format=md|txt|json&summary_only=` | download (dated filename); `summary_only` leaves out my notes and transcript (*Copy summary*) |
 | GET/PATCH | `/settings` | non-secret settings (a retention change wakes the retention job) |
 | GET | `/retention`, `/retention/preview?audio_retention_days=&meeting_retention_days=` | last run and its counts / what those settings would delete now (counts only) |
@@ -489,7 +534,8 @@ loses only level updates; otherwise it receives `resync` and reconnects.
 ## 11. Frontend
 
 Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
-`/meetings/:id` (detail), `/templates`, `/settings`.
+`/meetings/:id` (detail, `?segment=N` opens the transcript at a line),
+`/ask` and `/ask/:threadId`, `/templates`, `/settings`.
 
 - **Active meeting**: compact header (title inline-edit, mode chips, mic/system
   meters with status dots, timer, Start/Pause/Resume/Stop, red REC badge);
@@ -506,6 +552,11 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
   AI notes (final summary + sections, evidence → Transcript tab) · Ask ·
   Transcript · My notes · People (participants, speaker matching) · Details;
   Export menu and Delete.
+- **Ask**: conversation list (new, select), title with rename and delete,
+  filters (from/to date, meeting type; saved on the thread), questions and
+  answers; each answer lists its source meetings with timestamp links that
+  open the meeting at the cited line, and notes when it is partial or a
+  source was deleted.
 - **Settings**: Audio (default devices, echo gate), Transcription (provider,
   Whisper size + download), AI notes (provider, write-only API key, models,
   frequency, default template), Retention (preview + confirm), Appearance.

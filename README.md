@@ -29,6 +29,10 @@ the conversation. No bot joins your call.
 - **Ask** a meeting, live or afterwards ("What did we decide about pricing?"):
   answers come only from its transcript and link to the lines they rest on;
   when the meeting didn't cover something, Stenivo says so instead of guessing.
+- **Ask your meetings** ("What did we decide about pricing last month?"):
+  Stenivo searches all your finished meetings, reads the best matches and
+  answers with links that open each meeting at the line it cites. Narrow it by
+  date or meeting type; conversations are kept so you can come back to them.
 - Post-meeting summary, consolidation and deduplication.
 - Searchable meeting history; export to Markdown, plain text, JSON, or clipboard.
 - Light and dark themes.
@@ -46,6 +50,11 @@ the conversation. No bot joins your call.
   that meeting's transcript and notes. The questions and answers are kept with
   the meeting until you clear the chat or delete the meeting; they are not
   included in exports.
+- Questions on the **Ask** page are sent to Anthropic twice: once to plan the
+  search (the question and the recent conversation), then with the matching
+  parts of up to 12 meetings (titles, dates, participants, summaries and the
+  matching transcript lines). The search itself runs on your Mac. Conversations
+  are kept until you delete them and are never logged.
 - Delete any meeting and all its data at any time.
 
 Recording laws differ by jurisdiction. Tell participants when you record.

@@ -206,6 +206,55 @@ export interface ChatView {
   busy: boolean
 }
 
+/** Which finished meetings a conversation searches; days are local YYYY-MM-DD. */
+export interface ThreadFilters {
+  date_from: string | null
+  date_to: string | null
+  meeting_type: MeetingType | null
+}
+
+export interface ThreadSummary {
+  id: string
+  title: string
+  filters: ThreadFilters
+  created_at: string
+  updated_at: string
+}
+
+export interface LibraryCitation {
+  meeting_id: string
+  segment_id: number
+  start_ms: number
+}
+
+export interface LibrarySource {
+  meeting_id: string
+  title: string
+  date: string
+}
+
+export interface LibraryMessage {
+  id: number
+  role: 'user' | 'assistant'
+  text: string
+  citations: LibraryCitation[]
+  /** Cited meetings, in the order they were first cited. */
+  sources: LibrarySource[]
+  /** No meeting answers the question. */
+  not_found: boolean
+  /** More meetings matched than could be read. */
+  partial: boolean
+  /** A cited meeting was deleted since. */
+  sources_deleted: boolean
+  created_at: string
+}
+
+export interface ThreadView {
+  thread: ThreadSummary
+  messages: LibraryMessage[]
+  busy: boolean
+}
+
 export type ExportFormat = 'md' | 'txt' | 'json'
 
 export interface NotePatch {
