@@ -85,6 +85,12 @@ class LLMProvider(Protocol):
         user: str,
         output_type: type[T],
         max_tokens: int,
+        context: str = "",
     ) -> LLMResult[T]:
-        """One structured call. ``system`` must be stable across calls (prompt cache)."""
+        """One structured call. ``system`` must be stable across calls (prompt cache).
+
+        ``context`` (optional) is sent before ``user`` and marked for caching
+        too: large data that repeats across calls, such as a whole transcript
+        that several chat questions are asked about.
+        """
         ...

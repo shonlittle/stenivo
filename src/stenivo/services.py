@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from stenivo.audio.backend import AudioBackend, SoundDeviceBackend
+from stenivo.chat.service import ChatService
 from stenivo.config import Settings
 from stenivo.domain.user_settings import UserSettings
 from stenivo.llm.anthropic_provider import AnthropicProvider
@@ -17,6 +18,7 @@ from stenivo.secrets import Credentials, KeychainSecretStore, MemorySecretStore,
 from stenivo.session.controller import SessionController, SourceFactory
 from stenivo.session.hub import EventHub
 from stenivo.session.power import KeepAwake, NoKeepAwake, default_keep_awake
+from stenivo.storage.chat import ChatRepository
 from stenivo.storage.db import Database
 from stenivo.storage.meetings import MeetingRepository
 from stenivo.storage.notes import LlmCallRepository, NotesRepository
@@ -63,6 +65,7 @@ class Services:
     notes_repo: NotesRepository
     notes: NotesService
     finalizer: Finalizer
+    chat: ChatService
     sessions: SessionController
     recovered: tuple[str, ...]  # meetings found interrupted at startup
 
@@ -123,6 +126,13 @@ class Services:
             templates=templates,
             provider_factory=provider_factory,
         )
+        chat = ChatService(
+            repo=ChatRepository(db),
+            notes=notes_repo,
+            ledger=ledger,
+            settings=settings,
+            provider_factory=provider_factory,
+        )
         sessions = SessionController(
             env=env,
             store=session_store,
@@ -158,6 +168,7 @@ class Services:
             notes_repo=notes_repo,
             notes=notes,
             finalizer=finalizer,
+            chat=chat,
             sessions=sessions,
             recovered=tuple(recovered),
         )

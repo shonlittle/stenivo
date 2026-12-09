@@ -26,6 +26,9 @@ the conversation. No bot joins your call.
   action items (owner/due only when explicitly stated), open questions, risks,
   follow-ups — each linked to the transcript lines that support it.
 - Your own notes alongside the AI notes, never overwritten.
+- **Ask** a meeting, live or afterwards ("What did we decide about pricing?"):
+  answers come only from its transcript and link to the lines they rest on;
+  when the meeting didn't cover something, Stenivo says so instead of guessing.
 - Post-meeting summary, consolidation and deduplication.
 - Searchable meeting history; export to Markdown, plain text, JSON, or clipboard.
 - Light and dark themes.
@@ -39,6 +42,10 @@ the conversation. No bot joins your call.
   **External** in the UI and recorded on each meeting.
 - API keys live in the macOS Keychain, never in files or logs.
 - Conversation content is not written to logs.
+- Questions you **Ask** about a meeting are sent to Anthropic together with
+  that meeting's transcript and notes. The questions and answers are kept with
+  the meeting until you clear the chat or delete the meeting; they are not
+  included in exports.
 - Delete any meeting and all its data at any time.
 
 Recording laws differ by jurisdiction. Tell participants when you record.

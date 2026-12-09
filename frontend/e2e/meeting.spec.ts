@@ -33,6 +33,18 @@ test('record, pause, resume and stop a meeting; transcript survives a reload', a
   await expect(transcript.locator('li.bg-accent-soft')).toHaveCount(1)
   await expect(page.getByText(/1 AI call/)).toBeVisible()
 
+  // Ask the meeting (demo provider): the answer links to transcript lines.
+  await page.getByRole('tab', { name: 'Ask' }).click()
+  await page.getByLabel('Ask about this meeting').fill('What was said so far?')
+  await page.getByRole('button', { name: 'Ask', exact: true }).click()
+  const answer = page.getByTestId('chat-answer').first()
+  await expect(answer).toContainText('Demo answer', { timeout: 15_000 })
+  await answer
+    .getByRole('button', { name: /show source at/i })
+    .first()
+    .click()
+  await expect(transcript.locator('li.bg-accent-soft')).toHaveCount(1)
+
   await page.getByRole('tab', { name: 'My notes' }).click()
   await page.getByRole('textbox', { name: 'My notes' }).fill('Decide on the launch date')
 
@@ -111,11 +123,8 @@ test('find a meeting in history, name its speakers, export and delete it', async
   // Tabs follow the WAI-ARIA pattern: arrow keys move between them.
   await page.getByRole('tab', { name: 'AI notes' }).focus()
   await page.keyboard.press('ArrowRight')
-  await expect(page.getByRole('tab', { name: 'Transcript' })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  )
-  await expect(page.getByRole('tab', { name: 'Transcript' })).toBeFocused()
+  await expect(page.getByRole('tab', { name: 'Ask' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tab', { name: 'Ask' })).toBeFocused()
 
   // Say a speaker is Dana: the transcript and exports use the name.
   await page.getByRole('tab', { name: 'People' }).click()
