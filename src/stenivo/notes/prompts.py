@@ -12,9 +12,10 @@ from collections.abc import Sequence
 
 from stenivo.domain.notes import NoteItemView
 from stenivo.domain.template import Template
+from stenivo.notes.budget import budget_text
 from stenivo.notes.validate import SegmentRef
 
-PROMPT_VERSION = "notes-v2"
+PROMPT_VERSION = "notes-v3"
 
 _SYSTEM = """\
 You keep structured notes for a meeting while it happens. You receive the notes
@@ -31,6 +32,11 @@ transcript. Return only the changes to the notes.
   support it, using the numbers from their [seg:N ...] tags.
 - Before adding an item, check the existing notes. If the same point is already
   there, update that item (cite the new segments) instead of adding a new one.
+- Discussion points are topics, not individual remarks: one item per topic the
+  meeting spends real time on. When the talk continues on a topic already in
+  the notes, update that item (you may broaden its sentence to cover the new
+  part) instead of adding one. The user message says how many topics suit the
+  meeting so far; stay close to that number.
 - Action items: set "owner" only when a person is explicitly named or a
   speaker explicitly takes the task ("I'll do it" makes that speaker's label
   the owner). Set "due_text" only when a deadline is explicitly said, copied as
@@ -106,10 +112,12 @@ def user_message(
 ) -> str:
     people = ", ".join(escape_data(p) for p in participants) or "(not given)"
     lines = "\n".join(segment_line(seg, start) for seg, start in window)
+    elapsed_ms = window[-1][1] if window else 0
     return (
         f"<participants>\n{people}\n</participants>\n\n"
         f"<notes_so_far>\n{notes_state_json(items)}\n</notes_so_far>\n\n"
         f"<summary_so_far>\n{escape_data(rolling_summary) or '(none yet)'}\n</summary_so_far>\n\n"
         f"<new_transcript>\n{lines}\n</new_transcript>\n\n"
+        f"{budget_text(items, elapsed_ms)}\n"
         "Return the changes to the notes for the new transcript above."
     )

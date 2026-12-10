@@ -114,6 +114,10 @@ class CaptureEngine:
         with self._lock:
             if self.running:
                 return
+            # Time zero is when the first source opens, not when the last one is
+            # ready: a slow source (the tap helper takes ~3 s) must not shift the
+            # timeline of one that already delivers audio.
+            opened_at = self.clock.now()
             started: list[Source] = []
             try:
                 for source in self._sources.values():
@@ -123,7 +127,7 @@ class CaptureEngine:
                 for source in started:
                     source.stop()
                 raise CaptureError(str(exc)) from exc
-            self.clock.start()
+            self.clock.start(at=opened_at)
             self._threads = [
                 threading.Thread(target=p.run, name=f"audio-{kind.value}", daemon=True)
                 for kind, p in self.pipelines.items()

@@ -149,6 +149,26 @@ def test_clock_excludes_pauses_and_supports_offset() -> None:
     assert clock.samples() == 17 * SAMPLE_RATE
 
 
+def test_clock_can_start_at_an_earlier_moment_and_place_past_moments() -> None:
+    t = FakeTime()
+    clock = MeetingClock(t, offset_ms=1_000)
+    assert clock.seconds_at(t()) == 1.0  # not started: the offset
+    opened = clock.now()
+    t.advance(3)
+    clock.start(at=opened)
+    assert clock.ms() == 4_000
+    assert clock.seconds_at(opened + 0.5) == 1.5
+    assert clock.seconds_at(opened - 2) == 1.0  # before the start counts as the start
+    assert clock.samples_at(opened + 2) == 3 * SAMPLE_RATE
+    clock.pause()
+    paused_at = t()
+    t.advance(10)
+    assert clock.seconds_at(paused_at + 5) == 4.0  # paused time doesn't count
+    clock.resume()
+    t.advance(1)
+    assert clock.seconds_at(t()) == clock.seconds() == 5.0
+
+
 def test_sample_ms_conversion() -> None:
     assert samples_to_ms(SAMPLE_RATE) == 1000
     assert ms_to_samples(250) == SAMPLE_RATE // 4

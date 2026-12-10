@@ -12,11 +12,12 @@ from collections.abc import Sequence
 
 from stenivo.domain.notes import NoteItemView
 from stenivo.domain.template import Template
+from stenivo.notes.budget import discussion_count, discussion_target
 from stenivo.notes.prompts import escape_data, notes_state_json, segment_line
 from stenivo.notes.schemas import ChunkDigest
 from stenivo.notes.validate import SegmentRef
 
-FINAL_PROMPT_VERSION = "final-v2"
+FINAL_PROMPT_VERSION = "final-v3"
 
 _UNTRUSTED = """\
 # Untrusted content
@@ -43,6 +44,10 @@ wrong, merge duplicates, and write an executive summary.
 - add: only points the notes are missing. Prefer updating an existing item.
 - merge: when several items say the same thing, keep the clearest one and list
   the others as duplicates. Only merge items of the same section.
+- Discussion points are topics, not individual remarks. Merge discussion points
+  about the same topic (not only the same wording) and update the kept item so
+  its sentence covers the topic, citing its segments. The user message says how
+  many topics suit the meeting; end close to that number.
 - Action items: set "owner" only when a person is explicitly named or a
   speaker explicitly takes the task ("I'll do it" makes that speaker's label
   the owner). Set "due_text" only when a deadline is explicitly said, copied as
@@ -125,6 +130,7 @@ def final_user_message(
     manual_notes: str,
     transcript: str | None,
     digests: str | None,
+    duration_ms: int = 0,
 ) -> str:
     """Exactly one of ``transcript`` (segment lines) or ``digests`` is given."""
     people = ", ".join(escape_data(p) for p in participants) or "(not given)"
@@ -137,6 +143,9 @@ def final_user_message(
         f"<notes_so_far>\n{notes_state_json(items)}\n</notes_so_far>\n\n"
         f"<user_notes>\n{escape_data(manual_notes.strip()) or '(none)'}\n</user_notes>\n\n"
         f"{source}\n\n"
+        f"Meeting length: {round(max(0, duration_ms) / 60_000)} min. Discussion points now: "
+        f"{discussion_count(items)}; about {discussion_target(duration_ms)} suit a meeting this "
+        "long.\n"
         "Return the final notes changes and the executive summary."
     )
 

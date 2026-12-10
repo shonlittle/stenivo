@@ -161,6 +161,7 @@ class Finalizer:
                 manual_notes=manual,
                 transcript=transcript,
                 digests=digests,
+                duration_ms=segments[-1][1],
             ),
             output_type=FinalNotes,
         )

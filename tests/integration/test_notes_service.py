@@ -301,3 +301,44 @@ async def _until(predicate: Any, limit: float = 3.0) -> None:
         if asyncio.get_running_loop().time() > deadline:
             raise AssertionError("condition not met in time")
         await asyncio.sleep(0.01)
+
+
+async def test_new_discussion_points_stop_at_the_topic_budget(
+    svc: Services, llm: ScriptedLLMProvider
+) -> None:
+    # A real hour-long call produced 102 discussion points. Early in a meeting
+    # the target is 4 topics, so a pass may add at most 4 + SLACK of them.
+    mid = await meeting(svc)
+    ids = await say(svc, mid, ("Others", "We covered many different subjects today."))
+    texts = [
+        "Hiring two engineers for the platform team",
+        "Quarterly budget review with finance",
+        "Roadmap order for the mobile release",
+        "Price increase for annual customers",
+        "Security audit findings from November",
+        "Travel policy for the conference in March",
+        "Offsite venue and catering choices",
+        "Switching the build system to a new vendor",
+        "Billing errors reported by enterprise accounts",
+        "Support rotation over the holidays",
+    ]
+    llm.push(
+        NotesDelta(
+            rolling_summary="Many subjects.",
+            add=[
+                NewItem(
+                    kind=NoteKind.DISCUSSION_POINT,
+                    text=text,
+                    evidence=[ids[0]],
+                )
+                for text in texts
+            ]
+            + [NewItem(kind=NoteKind.RISK, text="Too many subjects at once", evidence=[ids[0]])],
+        )
+    )
+    await svc.notes.run_pass(mid)
+    view = await svc.notes.view(mid)
+    kinds = [i.kind for i in view.items]
+    assert kinds.count(NoteKind.DISCUSSION_POINT) == 8
+    assert kinds.count(NoteKind.RISK) == 1
+    assert "about 4 suit a meeting this long" in llm.requests[0].user

@@ -176,6 +176,11 @@ user explicitly maps it in the UI. Labels are stored per segment as
 5. Watchdog: "no system audio" 20 s after start / 90 s mid-call, with routing guidance.
 6. Device loss: PortAudio error/`CallbackAbort` or no callbacks for 2 s → `source.lost` event, auto-retry every 2 s (re-initialise PortAudio to refresh the device list), resume on the same device name or surface a device picker. Other source keeps recording.
 
+The meeting clock starts when the first source opens, and each source places
+its first block by the block's capture time, so a source that is slow to start
+(the tap helper takes ~3 s) doesn't shift the other source's timeline: before
+this, mic lines in a real call were stamped ~3 s later than the call's lines.
+
 Pause = streams stay open, chunks discarded, meeting clock frozen (keeps the
 device warm and avoids re-permission prompts). Stop = streams closed, queues
 **drained** (not discarded, unlike IA).
@@ -290,6 +295,14 @@ Action item fields: `description`, `owner | None`, `due | None` (text as said
 Prompt and validator require evidence for every item; **owner/due must be
 null unless explicitly stated** in the cited segments. A post-validator drops
 items whose evidence ids are not in the window or known state.
+
+**Topic budget** (`notes/budget.py`): discussion points are topics, not
+remarks — a real one-hour call once produced 102 of them. The user message
+gives the meeting time so far and a target of about one topic per 6 minutes
+(4 to 20); the system prompt says to fold continuing talk into an existing
+topic. The merge step refuses new discussion points beyond target + 4
+(`capped` in the pass log), and the post-meeting pass is told the target and
+merges discussion points by topic, not only by wording.
 
 **Merge & dedupe** (`notes/merge.py`, deterministic, unit/property tested):
 - `update`/`resolve` must reference existing ids, otherwise discarded.

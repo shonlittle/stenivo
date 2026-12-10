@@ -58,6 +58,7 @@ class MergePlan:
     changes: list[NoteChange] = field(default_factory=list[NoteChange])
     merged: int = 0  # adds folded into existing items
     blocked: int = 0  # adds or changes stopped by a lock or tombstone
+    capped: int = 0  # new discussion points refused over the topic budget
 
     @property
     def empty(self) -> bool:
@@ -76,7 +77,14 @@ def _combine(a: NoteChange, b: NoteChange) -> NoteChange:
     )
 
 
-def plan_merge(delta: CleanDelta, items: Iterable[NoteItemView]) -> MergePlan:
+def plan_merge(
+    delta: CleanDelta, items: Iterable[NoteItemView], *, discussion_room: int | None = None
+) -> MergePlan:
+    """Turn a checked delta into creates and changes.
+
+    ``discussion_room`` caps how many new discussion points may be created
+    (``notes.budget``); extra ones are dropped and counted in ``capped``.
+    """
     existing = list(items)
     by_id = {item.id: item for item in existing}
     plan = MergePlan()
@@ -130,6 +138,11 @@ def plan_merge(delta: CleanDelta, items: Iterable[NoteItemView]) -> MergePlan:
             )
             plan.merged += 1
             continue
+        if new.kind is NoteKind.DISCUSSION_POINT and discussion_room is not None:
+            if discussion_room <= 0:
+                plan.capped += 1
+                continue
+            discussion_room -= 1
         plan.creates.append(new)
 
     # Drop no-op changes (e.g. only evidence the item already has).

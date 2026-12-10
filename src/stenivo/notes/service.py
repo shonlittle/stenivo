@@ -23,6 +23,7 @@ from stenivo.domain.template import GENERAL_TEMPLATE, Template
 from stenivo.domain.user_settings import UserSettings
 from stenivo.llm.base import LLMProvider, NotConfiguredError, ProviderError, Usage
 from stenivo.log import content
+from stenivo.notes.budget import discussion_room
 from stenivo.notes.merge import plan_merge
 from stenivo.notes.prompts import PROMPT_VERSION, system_prompt, user_message
 from stenivo.notes.scheduler import NotesTrigger
@@ -266,7 +267,9 @@ class NotesService:
                 await self._repo.segment_refs(meeting_id, (cited & known) - set(window_refs))
             )
             clean = validate_delta(result.output, items, refs)
-            plan = plan_merge(clean, items)
+            plan = plan_merge(
+                clean, items, discussion_room=discussion_room(items, window.segments[-1][1])
+            )
             revision = await self._repo.apply(
                 meeting_id,
                 plan,
@@ -287,6 +290,7 @@ class NotesService:
                     "merged": plan.merged,
                     "dropped": clean.dropped,
                     "blocked": plan.blocked,
+                    "capped": plan.capped,
                     "input_tokens": result.usage.input_tokens,
                     "output_tokens": result.usage.output_tokens,
                     "cache_read_tokens": result.usage.cache_read_tokens,
