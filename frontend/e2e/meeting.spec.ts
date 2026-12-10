@@ -193,3 +193,35 @@ test('an in-person meeting labels voices and lists them under People', async ({ 
   await page.getByRole('tab', { name: 'People' }).click()
   await expect(page.getByLabel('Who is Speaker 1?')).toBeVisible()
 })
+
+test('a job interview uses the interview template for its notes', async ({ page }) => {
+  await page.goto('/meetings/new')
+  await page.getByLabel('Title').fill('E2E interview')
+  const choice = page.getByTestId('template-choice')
+  await expect(choice).toContainText('General meeting')
+  await page.getByLabel('Type').selectOption('job_interview')
+  await expect(choice).toContainText('Job interview')
+  await expect(choice).toContainText('Strengths shown')
+
+  await page.getByRole('button', { name: 'Start recording' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Before you record' })
+  await dialog.getByLabel(/participants know/i).check()
+  await dialog.getByRole('button', { name: 'Start recording' }).click()
+  await expect(page).toHaveURL(/\/meetings\/[\w-]+\/live$/)
+
+  const transcript = page.getByLabel('Transcript')
+  await expect(transcript.getByText('Others', { exact: true }).first()).toBeVisible({
+    timeout: 15_000,
+  })
+  await expect(transcript.getByText('Me', { exact: true }).first()).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('button', { name: /refresh notes/i }).click()
+  const aiNotes = page.getByLabel('AI notes')
+  await expect(aiNotes.getByTestId('note').first()).toContainText('Demo ', { timeout: 15_000 })
+  await expect(aiNotes.getByRole('heading', { name: 'Strengths shown' })).toBeVisible()
+  await expect(aiNotes.getByRole('heading', { name: 'Key discussion points' })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Stop' }).click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('tab', { name: 'Details' }).click()
+  await expect(page.getByText('Job interview', { exact: true }).last()).toBeVisible()
+})

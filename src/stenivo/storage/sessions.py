@@ -18,6 +18,7 @@ from stenivo.domain.session import Action, next_status
 from stenivo.storage import models as m
 from stenivo.storage.db import Database
 from stenivo.storage.errors import ConflictError, NotFoundError
+from stenivo.storage.templates import TemplateRepository
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +72,8 @@ class SessionStore:
                 .where(m.Meeting.id == meeting_id, m.Meeting.started_at.is_(None))
                 .values(started_at=at)
             )
+        # D28: the notes use a frozen copy of the template from the first recording on.
+        await TemplateRepository(self._db).take_snapshot(meeting_id)
 
     async def open_span(self, meeting_id: str, at: datetime) -> int:
         async with self._db.session() as session, session.begin():
@@ -138,11 +141,14 @@ class SessionStore:
 
     async def revert_start(self, meeting_id: str, previous: MeetingStatus) -> None:
         """Undo a ``start`` whose devices failed to open."""
+        values: dict[str, object] = {"status": previous, "updated_at": datetime.now(UTC)}
+        if previous == MeetingStatus.DRAFT:
+            values["template_snapshot_json"] = None  # never recorded: template stays editable
         async with self._db.session() as session, session.begin():
             await session.execute(
                 update(m.Meeting)
                 .where(m.Meeting.id == meeting_id, m.Meeting.status == MeetingStatus.RECORDING)
-                .values(status=previous, updated_at=datetime.now(UTC))
+                .values(values)
             )
 
     async def mark_interrupted(self, meeting_id: str) -> None:

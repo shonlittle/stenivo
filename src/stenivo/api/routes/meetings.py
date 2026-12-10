@@ -21,6 +21,7 @@ from stenivo.domain.meeting import (
     SpeakersUpdate,
     TranscriptPage,
 )
+from stenivo.domain.template import Template
 
 router = APIRouter(prefix="/api/meetings", tags=["meetings"])
 
@@ -51,7 +52,14 @@ async def get_meeting(services: ServicesDep, meeting_id: str) -> MeetingDetail:
 async def update_meeting(
     services: ServicesDep, meeting_id: str, body: MeetingUpdate
 ) -> MeetingDetail:
-    return await services.meetings.update(meeting_id, body)
+    default_template = (await services.settings.get()).values.default_template_id
+    return await services.meetings.update(meeting_id, body, default_template_id=default_template)
+
+
+@router.get("/{meeting_id}/template")
+async def get_meeting_template(services: ServicesDep, meeting_id: str) -> Template:
+    """The template this meeting's notes use (its snapshot once recording started)."""
+    return await services.templates.for_meeting(meeting_id)
 
 
 @router.delete("/{meeting_id}", status_code=status.HTTP_204_NO_CONTENT)

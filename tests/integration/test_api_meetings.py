@@ -109,7 +109,9 @@ async def test_list_validation(client: httpx.AsyncClient, auth: Auth) -> None:
 
 async def test_templates(client: httpx.AsyncClient, auth: Auth) -> None:
     templates = (await client.get("/api/templates", headers=auth)).json()
-    assert [t["id"] for t in templates] == ["general"]
+    ids = [t["id"] for t in templates]
+    assert ids[0] == "general"
+    assert {"job_interview", "standup", "technical"} <= set(ids)
     assert templates[0]["definition"]["sections"][0]["kind"] == "discussion_point"
     assert (await client.get("/api/templates/missing", headers=auth)).status_code == 404
 
@@ -164,8 +166,17 @@ async def test_credentials_validation(client: httpx.AsyncClient, auth: Auth) -> 
 
 
 async def test_default_template_setting_is_used(client: httpx.AsyncClient, auth: Auth) -> None:
+    custom = (await client.post("/api/templates", json={"from_id": "standup"}, headers=auth)).json()
+    await client.patch("/api/settings", json={"default_template_id": custom["id"]}, headers=auth)
+    general = (await client.post("/api/meetings", json={}, headers=auth)).json()
+    assert general["template_id"] == custom["id"]
+    # A typed meeting still gets its type's built-in.
+    typed = await client.post("/api/meetings", json={"meeting_type": "technical"}, headers=auth)
+    assert typed.json()["template_id"] == "technical"
+
+    # A default that no longer exists falls back to General instead of failing.
     bad = await client.patch("/api/settings", json={"default_template_id": "missing"}, headers=auth)
-    # Saved (templates may be added later), but creating then fails loudly.
     assert bad.status_code == 200
     response = await client.post("/api/meetings", json={}, headers=auth)
-    assert response.status_code == 422
+    assert response.status_code == 201
+    assert response.json()["template_id"] == "general"

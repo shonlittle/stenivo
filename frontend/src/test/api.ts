@@ -100,3 +100,50 @@ export const GENERAL = {
     ],
   },
 }
+
+const ACTION = 'Owner and due date only when explicitly stated.'
+
+export const TEMPLATES = [
+  {
+    id: 'general',
+    name: 'General meeting',
+    description: 'Everything.',
+    is_builtin: true,
+    version: 1,
+    definition: {
+      summary_guidance: 'A short executive summary.',
+      sections: [
+        { kind: 'discussion_point', title: 'Key discussion points', guidance: '' },
+        { kind: 'action_item', title: 'Action items', guidance: ACTION },
+      ],
+    },
+  },
+  {
+    id: 'job_interview',
+    name: 'Job interview',
+    description: 'Strengths and concerns.',
+    is_builtin: true,
+    version: 1,
+    definition: {
+      summary_guidance: 'Give no hiring verdict.',
+      sections: [
+        { kind: 'discussion_point', title: 'Strengths shown', guidance: '' },
+        { kind: 'risk', title: 'Concerns', guidance: '' },
+      ],
+    },
+  },
+  {
+    id: 'standup',
+    name: 'Stand-up',
+    description: 'Progress and blockers.',
+    is_builtin: true,
+    version: 1,
+    definition: {
+      summary_guidance: 'Keep it brief.',
+      sections: [
+        { kind: 'discussion_point', title: 'Yesterday / today', guidance: '' },
+        { kind: 'risk', title: 'Blockers', guidance: 'What blocks people.' },
+      ],
+    },
+  },
+]

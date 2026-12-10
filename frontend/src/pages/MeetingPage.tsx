@@ -28,6 +28,7 @@ import {
   renameMeeting,
   sessionAction,
 } from '../lib/meetings'
+import { getMeetingTemplate } from '../lib/templates'
 import {
   MEETING_TYPES,
   type MeetingDetail,
@@ -89,6 +90,11 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
   const narrow = useMediaQuery('(max-width: 720px)')
   const [highlight, setHighlight] = useState<{ id: number } | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  // The headings come from the meeting's template (its frozen copy once recording started).
+  const template = useQuery({
+    queryKey: ['meeting-template', meeting.id, meeting.template_id, meeting.template_locked],
+    queryFn: () => getMeetingTemplate(meeting.id),
+  })
 
   const snapshot = state.snapshot
   const status = snapshot?.status ?? meeting.status
@@ -193,6 +199,7 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
   const ask = <ChatPanel meetingId={meeting.id} segmentStart={segmentStart} onJump={jump} />
   const aiNotes = (
     <AiNotesPanel
+      sections={template.data?.definition.sections}
       notes={state.notes}
       status={state.notesStatus}
       live={Boolean(snapshot?.live)}
@@ -407,6 +414,7 @@ function Tabs({
 function Details({ meeting, status }: { meeting: MeetingDetail; status: MeetingStatus }) {
   const rows: [string, string][] = [
     ['Type', MEETING_TYPES.find(([v]) => v === meeting.meeting_type)?.[1] ?? meeting.meeting_type],
+    ['Template', meeting.template_name],
     ['Created', formatDateTime(meeting.created_at)],
     ['Started', meeting.started_at ? formatDateTime(meeting.started_at) : '—'],
     ['Ended', meeting.ended_at ? formatDateTime(meeting.ended_at) : '—'],

@@ -14,7 +14,7 @@ The model's output is untrusted. This module enforces, deterministically:
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 
 from stenivo.domain.enums import ActionStatus, NoteKind
@@ -105,8 +105,13 @@ def validate_delta(
     delta: NotesDelta,
     items: Iterable[NoteItemView],
     segments: Mapping[int, SegmentRef],
+    *,
+    kinds: Collection[NoteKind] | None = None,
 ) -> CleanDelta:
-    """Return only what the transcript supports. ``segments`` = citable segments."""
+    """Return only what the transcript supports. ``segments`` = citable segments.
+
+    ``kinds``: the template's sections; new items of other kinds are dropped.
+    """
     by_id = {item.id: item for item in items}
     clean = CleanDelta(rolling_summary=_clean(delta.rolling_summary, 3000) or "")
 
@@ -122,7 +127,7 @@ def validate_delta(
     for add in delta.add:
         cited = evidence(add.evidence)
         text = _clean(add.text, MAX_TEXT)
-        if not cited or text is None:
+        if not cited or text is None or (kinds is not None and add.kind not in kinds):
             clean.dropped += 1
             continue
         is_action = add.kind is NoteKind.ACTION_ITEM

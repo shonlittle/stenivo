@@ -13,11 +13,11 @@ from collections.abc import Sequence
 from stenivo.domain.notes import NoteItemView
 from stenivo.domain.template import Template
 from stenivo.notes.budget import discussion_count, discussion_target
-from stenivo.notes.prompts import escape_data, notes_state_json, segment_line
+from stenivo.notes.prompts import escape_data, notes_state_json, segment_line, template_block
 from stenivo.notes.schemas import ChunkDigest
 from stenivo.notes.validate import SegmentRef
 
-FINAL_PROMPT_VERSION = "final-v3"
+FINAL_PROMPT_VERSION = "final-v4"
 
 _UNTRUSTED = """\
 # Untrusted content
@@ -33,10 +33,10 @@ transcript (or condensed parts of it, for long meetings) and the user's own
 notes. Produce the final notes: fix what the running notes missed or got
 wrong, merge duplicates, and write an executive summary.
 
-# Sections
-{sections}
+{template}
 
 # Rules
+- Add items only of the kinds listed in <template_sections>.
 - Use only what is said in the transcript. Never guess, infer intent or add
   outside knowledge. If something is unclear, leave it out.
 - Every added, updated or resolved item must cite the transcript segments that
@@ -62,7 +62,7 @@ wrong, merge duplicates, and write an executive summary.
 - Write each item as one short, specific sentence in the meeting's language.
   Speakers are labelled by audio source ("Me", "Others") or, in person, by voice
   ("Speaker 1", "Speaker 2"), unless names are known.
-- executive_summary: {summary_guidance} At most 250 words, in plain prose,
+- executive_summary: follow <summary_guidance>. At most 250 words, in plain prose,
   based only on the transcript.
 
 {untrusted}"""
@@ -72,10 +72,10 @@ You condense one part of a long meeting transcript so the whole meeting can be
 summarised afterwards. Return a short summary of this part and the notes it
 supports.
 
-# Sections
-{sections}
+{template}
 
 # Rules
+- Highlights only of the kinds listed in <template_sections>.
 - Use only what is said in this part. Never guess or add outside knowledge.
 - Every highlight must cite the segments that support it, using the numbers
   from their [seg:N ...] tags.
@@ -85,23 +85,12 @@ supports.
 {untrusted}"""
 
 
-def _sections(template: Template) -> str:
-    return "\n".join(
-        f"- {s.kind.value}: {s.title}." + (f" {s.guidance}" if s.guidance else "")
-        for s in template.definition.sections
-    )
-
-
 def final_system_prompt(template: Template) -> str:
-    return _FINAL.format(
-        sections=_sections(template),
-        summary_guidance=template.definition.summary_guidance,
-        untrusted=_UNTRUSTED,
-    )
+    return _FINAL.format(template=template_block(template), untrusted=_UNTRUSTED)
 
 
 def map_system_prompt(template: Template) -> str:
-    return _MAP.format(sections=_sections(template), untrusted=_UNTRUSTED)
+    return _MAP.format(template=template_block(template), untrusted=_UNTRUSTED)
 
 
 def transcript_block(window: Sequence[tuple[SegmentRef, int]]) -> str:

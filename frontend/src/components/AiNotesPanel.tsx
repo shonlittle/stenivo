@@ -2,21 +2,21 @@ import { AlertTriangle, Loader2, RefreshCw, Sparkles, Trash2 } from 'lucide-reac
 import { useState } from 'react'
 
 import { formatClock } from '../lib/live'
-import type { NoteItem, NoteKind, NotePatch, NotesStatus, NotesView } from '../lib/types'
-
-/** Section order and titles of the General template. */
-const SECTIONS: [NoteKind, string][] = [
-  ['discussion_point', 'Key discussion points'],
-  ['decision', 'Decisions'],
-  ['action_item', 'Action items'],
-  ['open_question', 'Open questions'],
-  ['risk', 'Risks and concerns'],
-  ['follow_up', 'Follow-up items'],
-]
+import { GENERAL_SECTIONS } from '../lib/templates'
+import type {
+  NoteItem,
+  NoteKind,
+  NotePatch,
+  NotesStatus,
+  NotesView,
+  TemplateSection,
+} from '../lib/types'
 
 const MAX_CHIPS = 4
 
 interface Props {
+  /** The meeting template's sections, in order; General until it loads. */
+  sections?: TemplateSection[]
   notes: NotesView | null
   status: NotesStatus | null
   live: boolean
@@ -29,6 +29,7 @@ interface Props {
 
 /** AI notes by section; every item links to the transcript lines it came from. */
 export function AiNotesPanel({
+  sections = GENERAL_SECTIONS,
   notes,
   status,
   live,
@@ -108,7 +109,7 @@ export function AiNotesPanel({
               : 'No AI notes for this meeting.'}
           </p>
         )}
-        {SECTIONS.map(([kind, title]) => {
+        {headings(sections).map(([kind, title]) => {
           const inSection = items.filter((i) => i.kind === kind)
           if (inSection.length === 0) return null
           if (kind === 'open_question') {
@@ -274,6 +275,21 @@ function NoteRow({
       </div>
     </li>
   )
+}
+
+/**
+ * The template's headings in its order, then any other kind that has items
+ * (e.g. notes you added yourself) so nothing is ever hidden.
+ */
+function headings(sections: TemplateSection[]): [NoteKind, string][] {
+  const listed = new Set(sections.map((s) => s.kind))
+  return [
+    ...sections.map((s): [NoteKind, string] => [s.kind, s.title]),
+    ...GENERAL_SECTIONS.filter((s) => !listed.has(s.kind)).map((s): [NoteKind, string] => [
+      s.kind,
+      s.title,
+    ]),
+  ]
 }
 
 function fmt(n: number): string {

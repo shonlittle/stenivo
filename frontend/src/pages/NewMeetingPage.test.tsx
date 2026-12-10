@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, expect, it } from 'vitest'
 
-import { APP_INFO, DEVICES, SETTINGS, mockApi } from '../test/api'
+import { APP_INFO, DEVICES, SETTINGS, TEMPLATES, mockApi } from '../test/api'
 import { NewMeetingPage } from './NewMeetingPage'
 
 function renderPage() {
@@ -135,5 +135,52 @@ describe('NewMeetingPage', () => {
     await waitFor(() =>
       expect(calls.some((c) => c.url === '/api/transcription/prepare')).toBe(true),
     )
+  })
+
+  it('shows the template the type picks and lets you choose another', async () => {
+    const { calls } = mockApi({
+      'GET /info': APP_INFO,
+      'GET /devices': DEVICES,
+      'GET /settings': SETTINGS,
+      'GET /templates': TEMPLATES,
+      'GET /transcription': READY,
+      'POST /meetings': { id: 'm1' },
+      'POST /meetings/m1/session/start': { status: 'recording' },
+    })
+    renderPage()
+    const choice = await screen.findByTestId('template-choice')
+    expect(await within(choice).findByText('General meeting')).toBeInTheDocument()
+
+    await userEvent.selectOptions(screen.getByLabelText('Type'), 'job_interview')
+    expect(within(choice).getByText('Job interview')).toBeInTheDocument()
+    expect(choice).toHaveTextContent('Strengths shown · Concerns')
+
+    await userEvent.click(within(choice).getByRole('button', { name: 'Change' }))
+    await userEvent.selectOptions(within(choice).getByLabelText('Template'), 'standup')
+    expect(choice).toHaveTextContent('Yesterday / today · Blockers')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Start recording' }))
+    await userEvent.click(screen.getByLabelText(/participants know/i))
+    await userEvent.click(screen.getAllByRole('button', { name: 'Start recording' }).at(-1)!)
+    expect(await screen.findByText('live page')).toBeInTheDocument()
+    const create = calls.find((c) => c.method === 'POST' && c.url === '/api/meetings')
+    expect(create?.body).toMatchObject({ meeting_type: 'job_interview', template_id: 'standup' })
+  })
+
+  it('a new type replaces a template you picked', async () => {
+    mockApi({
+      'GET /info': APP_INFO,
+      'GET /devices': DEVICES,
+      'GET /settings': SETTINGS,
+      'GET /templates': TEMPLATES,
+      'GET /transcription': READY,
+    })
+    renderPage()
+    const choice = await screen.findByTestId('template-choice')
+    await within(choice).findByText('General meeting')
+    await userEvent.click(within(choice).getByRole('button', { name: 'Change' }))
+    await userEvent.selectOptions(within(choice).getByLabelText('Template'), 'job_interview')
+    await userEvent.selectOptions(screen.getByLabelText('Type'), 'standup')
+    expect(within(choice).getByText('Stand-up')).toBeInTheDocument()
   })
 })

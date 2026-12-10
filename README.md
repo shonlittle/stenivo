@@ -25,6 +25,12 @@ the conversation. No bot joins your call.
 - Incremental AI notes: executive summary, discussion points, decisions,
   action items (owner/due only when explicitly stated), open questions, risks,
   follow-ups — each linked to the transcript lines that support it.
+- **Meeting templates**: each meeting type has its own notes — a job
+  interview collects strengths shown, concerns and questions to follow up; a
+  stand-up collects progress and blockers. The New meeting form shows the
+  template the type picks and lets you choose another. Make your own on the
+  Templates page by duplicating one and editing its sections; a meeting keeps
+  the template it started with, so editing a template never changes old notes.
 - Your own notes alongside the AI notes, never overwritten.
 - **Ask** a meeting, live or afterwards ("What did we decide about pricing?"):
   answers come only from its transcript and link to the lines they rest on;

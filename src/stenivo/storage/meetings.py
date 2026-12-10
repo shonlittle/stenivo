@@ -12,7 +12,7 @@ from sqlalchemy import Float, String, delete, func, literal, select, text, updat
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
 
-from stenivo.domain.enums import MeetingStatus, NoteKind, SummaryKind
+from stenivo.domain.enums import MeetingStatus, MeetingType, NoteKind, SummaryKind
 from stenivo.domain.meeting import (
     MeetingCounts,
     MeetingCreate,
@@ -32,6 +32,7 @@ from stenivo.domain.meeting import (
     TranscriptPage,
     TranscriptSegmentOut,
 )
+from stenivo.domain.template import GENERAL_TEMPLATE, template_for_type
 from stenivo.storage import models as m
 from stenivo.storage.db import Database
 from stenivo.storage.errors import ConflictError, InvalidReferenceError, NotFoundError
@@ -69,8 +70,13 @@ class MeetingRepository:
     async def create(self, data: MeetingCreate, *, default_template_id: str) -> MeetingDetail:
         now = datetime.now(UTC)
         async with self._db.session() as session, session.begin():
-            template_id = data.template_id or default_template_id
-            await self._require_template(session, template_id)
+            if data.template_id is not None:
+                await self._require_template(session, data.template_id)
+                template_id = data.template_id
+            else:
+                template_id = await _type_template(
+                    session, MeetingType(data.meeting_type), default_template_id
+                )
             meeting = m.Meeting(
                 id=str(uuid.uuid4()),
                 title=data.title or default_title(now),
@@ -182,16 +188,32 @@ class MeetingRepository:
 
     # ---------------------------------------------------------------- update
 
-    async def update(self, meeting_id: str, patch: MeetingUpdate) -> MeetingDetail:
+    async def update(
+        self, meeting_id: str, patch: MeetingUpdate, *, default_template_id: str = "general"
+    ) -> MeetingDetail:
         async with self._db.session() as session, session.begin():
             meeting = await _load(session, meeting_id)
             changes = patch.model_dump(exclude_unset=True)
+            not_started = (
+                meeting.status == MeetingStatus.DRAFT and meeting.template_snapshot_json is None
+            )
             if changes.get("mode") not in (None, meeting.mode) and (
                 meeting.status != MeetingStatus.DRAFT
             ):
                 raise ConflictError("Recording mode can only change before recording starts")
-            if changes.get("template_id") is not None:
+            if changes.get("template_id") not in (None, meeting.template_id):
+                if not not_started:
+                    raise ConflictError("The template can only change before recording starts")
                 await self._require_template(session, changes["template_id"])
+            elif (
+                not_started
+                and changes.get("template_id") is None
+                and changes.get("meeting_type") not in (None, meeting.meeting_type)
+            ):
+                # D27: a new type brings its template, until recording starts.
+                changes["template_id"] = await _type_template(
+                    session, MeetingType(changes["meeting_type"]), default_template_id
+                )
             for field in ("title", "meeting_type", "mode", "template_id"):
                 if changes.get(field) is not None:
                     setattr(meeting, field, changes[field])
@@ -473,6 +495,8 @@ async def _detail(session: AsyncSession, meeting: m.Meeting) -> MeetingDetail:
         {
             **_common(meeting),
             "template_id": meeting.template_id,
+            "template_name": await _template_name(session, meeting),
+            "template_locked": meeting.template_snapshot_json is not None,
             "language": meeting.language,
             "updated_at": meeting.updated_at,
             "participants": [Participant.model_validate(p) for p in meeting.participants],
@@ -487,6 +511,26 @@ async def _detail(session: AsyncSession, meeting: m.Meeting) -> MeetingDetail:
             ),
         }
     )
+
+
+async def _type_template(
+    session: AsyncSession, meeting_type: MeetingType, default_template_id: str
+) -> str:
+    """The template for a type; a default that was deleted falls back to General."""
+    template_id = template_for_type(meeting_type, default_template_id)
+    if await session.get(m.Template, template_id) is None:
+        return GENERAL_TEMPLATE.id
+    return template_id
+
+
+async def _template_name(session: AsyncSession, meeting: m.Meeting) -> str:
+    if meeting.template_snapshot_json is not None:
+        return str(meeting.template_snapshot_json.get("name", GENERAL_TEMPLATE.name))
+    if meeting.template_id is not None:
+        row = await session.get(m.Template, meeting.template_id)
+        if row is not None:
+            return row.name
+    return GENERAL_TEMPLATE.name
 
 
 async def _reindex(session: AsyncSession, meeting: m.Meeting) -> None:

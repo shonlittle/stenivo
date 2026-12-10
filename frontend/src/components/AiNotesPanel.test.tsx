@@ -183,4 +183,22 @@ describe('AiNotesPanel', () => {
     expect(texts[0]).toContain('Who owns support?')
     expect(texts[1]).toContain('Answered: Approved')
   })
+
+  it("uses the meeting template's headings and order", () => {
+    renderPanel(
+      view([
+        note({ id: 1, kind: 'risk', text: 'Little Kubernetes experience' }),
+        note({ id: 2, kind: 'discussion_point', text: 'Led the payments migration' }),
+        note({ id: 3, kind: 'decision', text: 'A note the user added', origin: 'user' }),
+      ]),
+      {
+        sections: [
+          { kind: 'discussion_point', title: 'Strengths shown', guidance: '' },
+          { kind: 'risk', title: 'Concerns', guidance: '' },
+        ],
+      },
+    )
+    const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+    expect(headings).toEqual(['Summary so far', 'Strengths shown', 'Concerns', 'Decisions'])
+  })
 })

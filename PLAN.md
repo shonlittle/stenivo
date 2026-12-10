@@ -12,7 +12,7 @@ passed on 2026-12-09; the 3-hour soak on the tap is still open. M11 (meeting cha
 (D17–D20 approved 2026-12-08, PR #12 merged); it waits for a check against
 the real API. M12 (ask across meetings) is built (D21–D24 approved 2026-12-09, PR #13
 merged); it waits for a check against the real API. M13 (meeting templates)
-is planned; D25–D28 approved 2026-12-09.
+is built (D25–D28 approved 2026-12-09); it waits for a check against the real API.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -639,7 +639,7 @@ backend, 88 frontend, 3 e2e.
 Not done here (needs the user's API key): `uv run pytest -m live` for the
 planner and answers, and the ~15 s answer time with ~20 real meetings.
 
-### M13 — Meeting templates ☐
+### M13 — Meeting templates ◐
 Why: a job interview, a stand-up and a client discovery call need different
 notes — strengths and concerns, blockers, requirements — but today every
 meeting type gets the General notes. The meeting type is already chosen on
@@ -704,6 +704,9 @@ custom template (manual only).
 Not in M13: new note kinds or free-form sections (D26 alternative, export
 v2), re-running a finished meeting with another template, sharing or
 importing templates, per-template output fields.
+Built 2026-12-10. Not done here (needs the user's API key): `uv run pytest -m
+live tests/live/test_anthropic_templates_live.py` (two built-ins and the
+adversarial custom template).
 
 ## 4. Phase 1.5 (after Phase 1 sign-off)
 - Swift Core Audio process-tap helper (`native/`), `TapHelperSource`, removes BlackHole requirement — planned as M10 above.
@@ -753,3 +756,4 @@ MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile compa
 | 2026-12-09 | PR #13 merged (M12). M13 (meeting templates) planned; D25–D28 open. |
 | 2026-12-09 | D25–D28 approved with the recommended options. |
 | 2026-12-09 | M10 real-call test (63 min) passed on the tap; fixed the ~3 s offset between mic and system timestamps and the discussion-point overload in notes. |
+| 2026-12-10 | M13 built: ten built-in templates (one per meeting type), type → template on New meeting with *Change*, template snapshot at start (migration 0004), custom templates (duplicate, edit, delete), template text in delimited prompt blocks, kinds outside the template dropped. Awaiting the live API check. |

@@ -104,6 +104,8 @@ class Meeting(Base):
     template_id: Mapped[str | None] = mapped_column(
         ForeignKey("templates.id", ondelete="SET NULL"), nullable=True
     )
+    # The template the notes were written with, frozen when recording starts (D28).
+    template_snapshot_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     language: Mapped[str] = mapped_column(String(16), default="en")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)

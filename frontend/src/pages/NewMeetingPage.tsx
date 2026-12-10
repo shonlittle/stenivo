@@ -8,6 +8,7 @@ import { ModelGate } from '../components/ModelGate'
 import { getAppInfo } from '../lib/api'
 import { createMeeting, getDevices, sessionAction } from '../lib/meetings'
 import { getSettings } from '../lib/settings'
+import { getTemplates, templateForType } from '../lib/templates'
 import { MEETING_TYPES, type MeetingType, type RecordingMode } from '../lib/types'
 
 const MODES: { value: RecordingMode; label: string; hint: string }[] = [
@@ -22,6 +23,9 @@ export function NewMeetingPage() {
   const navigate = useNavigate()
   const [title, setTitle] = useState('')
   const [meetingType, setMeetingType] = useState<MeetingType>('general')
+  // null = the template the type picks; a string is the user's explicit choice.
+  const [templateChoice, setTemplateChoice] = useState<string | null>(null)
+  const [changingTemplate, setChangingTemplate] = useState(false)
   const [mode, setMode] = useState<RecordingMode>('virtual')
   const [participants, setParticipants] = useState('')
   // In person: how many people will talk ('' = not sure).
@@ -41,6 +45,13 @@ export function NewMeetingPage() {
   const info = useQuery({ queryKey: ['app-info'], queryFn: getAppInfo })
   const settings = useQuery({ queryKey: ['settings'], queryFn: getSettings })
   const voices = settings.data?.values.voice_separation ?? false
+  const templates = useQuery({ queryKey: ['templates'], queryFn: getTemplates })
+  const suggested = templateForType(
+    meetingType,
+    settings.data?.values.default_template_id ?? 'general',
+  )
+  const templateId = templateChoice ?? suggested
+  const template = templates.data?.find((t) => t.id === templateId)
 
   const mic = micChoice ?? devices.data?.default_mic ?? ''
   const system = systemChoice ?? devices.data?.suggested_system ?? ''
@@ -58,6 +69,8 @@ export function NewMeetingPage() {
         title: title.trim() || undefined,
         meeting_type: meetingType,
         mode,
+        // Unchanged: the server picks the type's template (same rule as shown here).
+        ...(templateChoice ? { template_id: templateChoice } : {}),
         participants: participants
           .split(',')
           .map((p) => p.trim())
@@ -185,7 +198,12 @@ export function NewMeetingPage() {
             <select
               className={field}
               value={meetingType}
-              onChange={(e) => setMeetingType(e.target.value as MeetingType)}
+              onChange={(e) => {
+                setMeetingType(e.target.value as MeetingType)
+                // D27: a new type brings its own template.
+                setTemplateChoice(null)
+                setChangingTemplate(false)
+              }}
             >
               {MEETING_TYPES.map(([value, label]) => (
                 <option key={value} value={value}>
@@ -203,6 +221,44 @@ export function NewMeetingPage() {
               placeholder="Optional, comma-separated"
             />
           </label>
+        </div>
+
+        <div className="space-y-1.5" data-testid="template-choice">
+          {changingTemplate ? (
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium">Template</span>
+              <select
+                className={field}
+                value={templateId}
+                onChange={(e) => setTemplateChoice(e.target.value)}
+              >
+                {templates.data?.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                    {t.is_builtin ? '' : ' (yours)'}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <p className="text-sm">
+              <span className="font-medium">Template:</span>{' '}
+              <span>{template?.name ?? (templates.isError ? 'Default' : 'Loading…')}</span>{' '}
+              <button
+                type="button"
+                onClick={() => setChangingTemplate(true)}
+                disabled={!templates.data}
+                className="text-accent underline-offset-2 hover:underline disabled:opacity-50"
+              >
+                Change
+              </button>
+            </p>
+          )}
+          {template && (
+            <p className="text-xs text-muted">
+              Notes: {template.definition.sections.map((s) => s.title).join(' · ')}
+            </p>
+          )}
         </div>
 
         {mode === 'in_person' && (
