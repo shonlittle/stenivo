@@ -1,6 +1,7 @@
 import { AlertTriangle, Loader2, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 
+import { formatDay } from '../lib/actionItems'
 import { formatClock } from '../lib/live'
 import { GENERAL_SECTIONS } from '../lib/templates'
 import type {
@@ -238,6 +239,9 @@ function NoteRow({
             {item.owner && <span className="rounded bg-accent-soft px-1.5">{item.owner}</span>}
             {item.due_text && (
               <span className="rounded bg-accent-soft px-1.5">{item.due_text}</span>
+            )}
+            {item.due_date && (
+              <span className="rounded bg-accent-soft px-1.5">Due {formatDay(item.due_date)}</span>
             )}
             {item.resolution && <span>Answered: {item.resolution}</span>}
             {chips.map((segmentId) => {

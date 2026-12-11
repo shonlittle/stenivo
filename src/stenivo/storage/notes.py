@@ -8,10 +8,12 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from datetime import date
 
 from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from stenivo.domain import due_dates
 from stenivo.domain.enums import ActionStatus, NoteKind, NoteOrigin, SummaryKind
 from stenivo.domain.notes import (
     FinalSummaryView,
@@ -293,6 +295,7 @@ class NotesRepository:
             folded += await _consolidate(
                 session, meeting_id, find_duplicates(await _items(session, meeting_id))
             )
+            await _fill_due_dates(session, meeting_id)
             await session.execute(
                 delete(m.MeetingSummary).where(
                     m.MeetingSummary.meeting_id == meeting_id,
@@ -322,9 +325,15 @@ class NotesRepository:
 
     async def create_user_item(self, meeting_id: str, data: NoteCreate) -> NoteItemView:
         async with self._db.session() as session, session.begin():
-            if await session.get(m.Meeting, meeting_id) is None:
+            meeting = await session.get(m.Meeting, meeting_id)
+            if meeting is None:
                 raise NotFoundError("Meeting not found")
             is_action = data.kind is NoteKind.ACTION_ITEM
+            due_date = (
+                data.due_date
+                if "due_date" in data.model_fields_set
+                else due_dates.parse(data.due_text, _day(meeting))
+            )
             row = m.NoteItem(
                 meeting_id=meeting_id,
                 kind=data.kind.value,
@@ -333,6 +342,7 @@ class NotesRepository:
                 status=ActionStatus.OPEN.value if is_action else None,
                 owner=data.owner or None if is_action else None,
                 due_text=data.due_text or None if is_action else None,
+                due_date=due_date if is_action else None,
                 locked=True,
             )
             session.add(row)
@@ -353,8 +363,12 @@ class NotesRepository:
             if row is None or row.meeting_id != meeting_id or row.deleted:
                 raise NotFoundError("Note not found")
             if row.kind != NoteKind.ACTION_ITEM:
-                for key in ("owner", "due_text", "status"):
+                for key in ("owner", "due_text", "due_date", "status"):
                     values.pop(key, None)
+            elif "due_text" in values and "due_date" not in values:
+                meeting = await session.get(m.Meeting, meeting_id)
+                day = _day(meeting) if meeting is not None else None
+                values["due_date"] = due_dates.parse(values["due_text"], day) if day else None
             for key, value in values.items():
                 setattr(row, key, value)
             row.locked = True
@@ -558,6 +572,35 @@ async def _write_plan(session: AsyncSession, meeting_id: str, plan: MergePlan) -
         session.add(row)
         await session.flush()
         await _add_evidence(session, row.id, new.evidence)
+    await _fill_due_dates(session, meeting_id)
+
+
+def _day(meeting: m.Meeting) -> date:
+    return due_dates.meeting_day(meeting.started_at or meeting.created_at)
+
+
+async def _fill_due_dates(session: AsyncSession, meeting_id: str) -> None:
+    """Read due dates from due text for the AI's action items (D32).
+
+    Locked items are left alone: the user's edit already set (or cleared) the date.
+    """
+    meeting = await session.get(m.Meeting, meeting_id)
+    if meeting is None:
+        return
+    await session.flush()
+    rows = await session.scalars(
+        select(m.NoteItem).where(
+            m.NoteItem.meeting_id == meeting_id,
+            m.NoteItem.kind == NoteKind.ACTION_ITEM.value,
+            m.NoteItem.locked.is_(False),
+            m.NoteItem.deleted.is_(False),
+        )
+    )
+    day = _day(meeting)
+    for row in rows:
+        due = due_dates.parse(row.due_text, day)
+        if row.due_date != due:
+            row.due_date = due
 
 
 async def _snapshot(session: AsyncSession, meeting_id: str, extra: dict[str, object]) -> int:
@@ -626,6 +669,7 @@ async def _items(
             status=ActionStatus(row.status) if row.status else None,
             owner=row.owner,
             due_text=row.due_text,
+            due_date=row.due_date,
             resolution=row.resolution,
             locked=row.locked,
             deleted=row.deleted,

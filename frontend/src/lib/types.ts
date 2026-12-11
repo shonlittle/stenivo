@@ -152,6 +152,8 @@ export interface NoteItem {
   status: ActionStatus | null
   owner: string | null
   due_text: string | null
+  /** YYYY-MM-DD, read from due_text or set by the user. */
+  due_date: string | null
   resolution: string | null
   locked: boolean
   deleted: boolean
@@ -267,7 +269,65 @@ export interface NotePatch {
   text?: string
   owner?: string
   due_text?: string
+  /** YYYY-MM-DD; null clears it. */
+  due_date?: string | null
   status?: ActionStatus
+}
+
+// ------------------------------------------------------------ action items (M14)
+
+export type ActionStatusFilter = ActionStatus | 'all'
+export type DueGroup = 'overdue' | 'this_week' | 'later' | 'no_date'
+
+export interface ActionItemQuery {
+  status?: ActionStatusFilter
+  owner?: string
+  no_owner?: boolean
+  meeting_type?: MeetingType
+  date_from?: string
+  date_to?: string
+  due?: DueGroup
+  q?: string
+  limit?: number
+  offset?: number
+}
+
+export interface ActionItemMeeting {
+  id: string
+  title: string
+  meeting_type: MeetingType
+  status: MeetingStatus
+  date: string
+}
+
+export interface ActionItemRepeat {
+  note_id: number
+  status: ActionStatus
+  meeting: ActionItemMeeting
+}
+
+export interface ActionItem {
+  id: number
+  text: string
+  status: ActionStatus
+  owner: string | null
+  due_text: string | null
+  due_date: string | null
+  due_group: DueGroup
+  origin: 'ai' | 'user'
+  locked: boolean
+  evidence: number[]
+  meeting: ActionItemMeeting
+  /** The same task word for word in older meetings, newest first. */
+  repeats: ActionItemRepeat[]
+}
+
+export interface ActionItemPage {
+  items: ActionItem[]
+  total: number
+  counts: Record<DueGroup, number>
+  limit: number
+  offset: number
 }
 
 export interface ParticipantEdit {

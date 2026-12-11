@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -25,6 +25,7 @@ class NoteItemView(BaseModel):
     status: ActionStatus | None = None  # action items only
     owner: str | None = None
     due_text: str | None = None
+    due_date: date | None = None  # read from due_text (D32) or set by the user
     resolution: str | None = None
     locked: bool = False  # edited by the user: the AI leaves it alone
     deleted: bool = False  # tombstone: the AI must not bring it back
@@ -75,6 +76,7 @@ class NoteCreate(BaseModel):
     text: NoteText
     owner: ShortText | None = None
     due_text: ShortText | None = None
+    due_date: date | None = None  # left out: read from due_text
 
 
 class NotePatch(BaseModel):
@@ -85,5 +87,6 @@ class NotePatch(BaseModel):
     text: NoteText | None = None
     owner: ShortText | None = None
     due_text: ShortText | None = None
+    due_date: date | None = None  # null clears; left out: re-read from a new due_text
     status: ActionStatus | None = None
     resolution: ShortText | None = None

@@ -12,7 +12,9 @@ passed on 2026-12-09; the 3-hour soak on the tap is still open. M11 (meeting cha
 (D17–D20 approved 2026-12-08, PR #12 merged); it waits for a check against
 the real API. M12 (ask across meetings) is built (D21–D24 approved 2026-12-09, PR #13
 merged); it waits for a check against the real API. M13 (meeting templates)
-is built (D25–D28 approved 2026-12-09); it waits for a check against the real API.
+is built (D25–D28 approved 2026-12-09, PR #14 merged); it waits for a check
+against the real API. M14 (action items across meetings) is built (D29–D32
+approved 2026-12-10); it needs no user check.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -46,6 +48,10 @@ is built (D25–D28 approved 2026-12-09); it waits for a check against the real 
 | D26 | What a template can contain (approved 2026-12-09) | The six existing note kinds only (discussion point, decision, action item, open question, risk, follow-up), each with a template-specific title and guidance, plus summary guidance and section order — no schema, notes-engine or export change | Free-form custom sections (a new `custom` note kind keyed by section; changes the notes schema, merge rules and the JSON export, so export schema v2); per-template output fields (e.g. interview scores) | M13 |
 | D27 | How a meeting gets its template (approved 2026-12-09) | The meeting type picks a matching built-in by default (Job interview → Job interview template); the New Meeting form shows it and lets you choose another; it can change until recording starts; a finished meeting keeps the template its notes were written with | Only the default template from Settings, chosen by hand per meeting; allow changing it afterwards and re-running the summary (more cost, and notes the user edited would be rewritten) | M13 |
 | D28 | Custom templates (approved 2026-12-09) | Make your own by duplicating any template, then edit name, description, summary guidance and sections (pick kinds, rename, guidance, order; at least one); built-ins stay read-only; each meeting stores a snapshot of the template it used, so later edits never change old notes | Edit built-ins in place; templates referenced live (an edit would change how old meetings re-summarise); no custom templates in M13 | M13 |
+| D29 | Next milestone (approved 2026-12-10) | M14 = action items across meetings (Phase 2's commitments tracker): every meeting already stores action items with owner, due text and open/done status, but they can only be seen one meeting at a time; it needs no new AI call, no audio hardware and no user checks | Follow-up drafts (an email per meeting from its notes; an AI call, better once action items are tracked); per-app capture on the tap (the tap still lacks its 3-hour soak); M3b cloud STT (needs D6) | M14 |
+| D30 | What the tracker lists (approved 2026-12-10) | Action items only, from finished meetings and the live one, with open/done/cancelled; follow-ups and open questions stay on their meeting | Also follow-ups and open questions (they have no status, so "done" would need a new field and a migration of meaning); only finished meetings | M14 |
+| D31 | Same task in several meetings (approved 2026-12-10) | No automatic merging: each item is listed with its meeting, and the user marks repeats done or cancelled; deterministic grouping only of exact repeats (same owner and same text after normalising) shown as "also in 2 meetings" | An AI pass that links repeats across meetings (cost, and a wrong link hides a real task); a manual "same as" link (new table, more UI) | M14 |
+| D32 | Due dates (approved 2026-12-10) | Fill the existing `note_items.due_date` with a small deterministic parser relative to the meeting's date ("Friday", "next week", "by the 18th", "18 Dec"), only when unambiguous; otherwise the text alone; the user can set or clear the date; sorting and an "overdue" filter use it | Ask the model for an ISO date (an extra field in every notes call, a prompt change, can invent precision); keep due text only, no dates | M14 |
 
 ## 2. Assumptions (low-risk, reversible — proceeding unless told otherwise)
 
@@ -708,6 +714,63 @@ Built 2026-12-10. Not done here (needs the user's API key): `uv run pytest -m
 live tests/live/test_anthropic_templates_live.py` (two built-ins and the
 adversarial custom template).
 
+### M14 — Action items across meetings ☑
+Why: action items are the part of a meeting people come back to, but today
+they live inside each meeting's notes; to see what is still open you have
+to open every meeting. M14 adds one list of every action item, with its
+owner, due date, status and the meeting it came from.
+How it fits: no new AI call and no export change. Action items are already
+`note_items` rows (kind `action_item`) with `status`, `owner`, `due_text`
+and an unused `due_date` column; the tracker is a query over them plus the
+same edit path the meeting page uses, so an item edited in either place is
+the same row (and a user edit locks it against AI changes, as today).
+Tasks:
+1. Query (`storage.action_items`): action items across meetings (D30),
+   not deleted, with meeting id, title, type, start time and evidence ids;
+   filters: status (default open), owner (exact, or "no owner"), meeting
+   type, date range, due (overdue, this week, no date), text search (FTS on
+   the note text); sorted by due date, then meeting date; paged.
+2. Repeats (D31): items with the same owner and the same normalised text
+   (case, punctuation, whitespace) are grouped under the newest, with
+   "also in N meetings" and links; marking the group done marks each item.
+3. Due dates (D32): `domain.due_dates.parse(due_text, meeting_date)` —
+   pure, fake-clock tested, returns a date only when unambiguous; filled
+   when notes are saved and once for existing items (data migration with a
+   downgrade that clears it); user can set or clear it (`NotePatch.due_date`),
+   which locks the item.
+4. API: `GET /api/action-items` (filters above), `GET /api/action-items/owners`
+   (distinct owners for the filter), and `PATCH /api/meetings/{id}/notes/{note_id}`
+   reused for status, owner, due date and text.
+5. UI: an *Action items* page in the top navigation — filters (status,
+   owner, type, dates, due), a list grouped by due (Overdue, This week,
+   Later, No date), each row with checkbox (done), text, owner, due, the
+   meeting's title and date linking to the meeting (and the evidence line),
+   and an edit popover; counts per group; empty states. The meeting's AI
+   notes show the parsed due date next to the due text.
+6. Docs: README (action items), ARCHITECTURE (query, due dates, API,
+   frontend).
+Acceptance: after three meetings with action items, the page lists every
+open item with its meeting; ticking one marks it done in its meeting too;
+"Friday" said in a meeting on Wednesday 9 Dec shows as due Fri 11 Dec and
+moves to Overdue after it; an item repeated word for word in two meetings
+shows once with "also in 1 meeting"; owners stay as said (no invented
+owners or dates).
+Tests: due-date parser table (weekdays, "next week", ordinals, month names,
+ambiguous → none) with a fake clock; query filters, paging and grouping;
+data migration up/down; PATCH from the tracker locks the item and the next
+notes pass leaves it alone; frontend component tests for the page and the
+edit popover; a Playwright flow ends a demo meeting and ticks its action
+item on the Action items page.
+Not in M14: reminders or notifications, assigning items to other people,
+sync to task apps (Phase 3), AI merging of repeats, tracking follow-ups or
+open questions (D30 alternatives).
+Built 2026-12-10. Differences from the plan: text search uses `LIKE` on
+the item text (wildcards escaped) rather than FTS, since notes aren't in their
+own FTS index and the list is small; the demo provider's post-meeting pass now
+adds one action item (no owner, no deadline) so the page has something to show
+without a key; "next Friday", numeric dates like 12/18 and "the 31st" in a
+month without one stay undated (ambiguous).
+
 ## 4. Phase 1.5 (after Phase 1 sign-off)
 - Swift Core Audio process-tap helper (`native/`), `TapHelperSource`, removes BlackHole requirement — planned as M10 above.
 - Cloud STT provider if not done in M3b.
@@ -716,7 +779,7 @@ adversarial custom template).
 ## 5. Phase 2 (designed for, not built)
 - Templates: registry already drives extraction schemas; the built-ins per meeting type and the custom editor are M13 above.
 - Meeting chat: one meeting is M11 above; across meetings (M12) adds retrieval over FTS + embeddings (sqlite-vec), grounded answers with segment citations.
-- Cross-meeting: commitments tracker, recurring topics, follow-up drafts, prep briefs.
+- Cross-meeting: commitments tracker (action items across meetings is M14 above), recurring topics, follow-up drafts, prep briefs.
 
 ## 6. Phase 3 (designed for, not built)
 Calendar (Google/Outlook) metadata import, Drive/Notion/Slack/Teams export,
@@ -757,3 +820,6 @@ MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile compa
 | 2026-12-09 | D25–D28 approved with the recommended options. |
 | 2026-12-09 | M10 real-call test (63 min) passed on the tap; fixed the ~3 s offset between mic and system timestamps and the discussion-point overload in notes. |
 | 2026-12-10 | M13 built: ten built-in templates (one per meeting type), type → template on New meeting with *Change*, template snapshot at start (migration 0004), custom templates (duplicate, edit, delete), template text in delimited prompt blocks, kinds outside the template dropped. Awaiting the live API check. |
+| 2026-12-10 | PR #14 merged (M13). M14 (action items across meetings) planned; D29–D32 open. |
+| 2026-12-10 | D29–D32 approved with the recommended options. |
+| 2026-12-10 | M14 built: Action items page across meetings (filters, due groups, repeats grouped, inline edit), due dates read from the spoken deadline (migration 0005 fills old items), due date on AI notes. |

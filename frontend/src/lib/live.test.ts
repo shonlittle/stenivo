@@ -243,6 +243,7 @@ describe('notes', () => {
         status: null,
         owner: null,
         due_text: null,
+        due_date: null,
         resolution: null,
         locked: false,
         deleted: false,

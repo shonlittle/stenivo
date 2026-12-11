@@ -31,6 +31,11 @@ the conversation. No bot joins your call.
   template the type picks and lets you choose another. Make your own on the
   Templates page by duplicating one and editing its sections; a meeting keeps
   the template it started with, so editing a template never changes old notes.
+- **Action items** across all your meetings on one page: filter by owner,
+  meeting type, dates and due date; tick one done here or on its meeting. A
+  deadline said in the meeting ("by Friday", "18 Dec") becomes a date when it
+  is unambiguous; a task repeated word for word in several meetings is listed
+  once.
 - Your own notes alongside the AI notes, never overwritten.
 - **Ask** a meeting, live or afterwards ("What did we decide about pricing?"):
   answers come only from its transcript and link to the lines they rest on;

@@ -1,4 +1,5 @@
 import {
+  ListChecks,
   History,
   LayoutTemplate,
   MessagesSquare,
@@ -20,6 +21,7 @@ import { ThemeToggle } from './ThemeToggle'
 const NAV = [
   { to: '/meetings/new', label: 'New Meeting', icon: Mic },
   { to: '/meetings', label: 'Meeting History', icon: History, end: true },
+  { to: '/action-items', label: 'Action items', icon: ListChecks },
   { to: '/ask', label: 'Ask', icon: MessagesSquare },
   { to: '/templates', label: 'Templates', icon: LayoutTemplate },
   { to: '/settings', label: 'Settings', icon: Settings },

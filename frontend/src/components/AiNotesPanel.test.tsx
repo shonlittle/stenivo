@@ -14,6 +14,7 @@ function note(overrides: Partial<NoteItem>): NoteItem {
     status: null,
     owner: null,
     due_text: null,
+    due_date: null,
     resolution: null,
     locked: false,
     deleted: false,
@@ -68,6 +69,24 @@ function renderPanel(
 }
 
 describe('AiNotesPanel', () => {
+  it("shows the date read from an action item's due text", () => {
+    renderPanel(
+      view([
+        note({
+          id: 4,
+          kind: 'action_item',
+          text: 'Send the deck',
+          status: 'open',
+          due_text: 'by Friday',
+          due_date: '2026-12-11',
+        }),
+      ]),
+    )
+    const item = screen.getByText('Send the deck').closest('[data-testid="note"]') as HTMLElement
+    expect(within(item).getByText('by Friday')).toBeInTheDocument()
+    expect(within(item).getByText(/^Due .*11/)).toBeInTheDocument()
+  })
+
   it('groups notes by section with summary, owners and usage', () => {
     renderPanel(
       view([
