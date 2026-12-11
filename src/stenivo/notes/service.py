@@ -19,10 +19,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from stenivo.domain.notes import NotesStatus, NotesView
-from stenivo.domain.template import GENERAL_TEMPLATE, Template
 from stenivo.domain.user_settings import UserSettings
 from stenivo.llm.base import LLMProvider, NotConfiguredError, ProviderError, Usage
 from stenivo.log import content
+from stenivo.notes.budget import discussion_room
 from stenivo.notes.merge import plan_merge
 from stenivo.notes.prompts import PROMPT_VERSION, system_prompt, user_message
 from stenivo.notes.scheduler import NotesTrigger
@@ -225,7 +225,7 @@ class NotesService:
             model = user_settings.incremental_model
             items = await self._repo.items(meeting_id)
             context = await self._repo.context(meeting_id)
-            template = await self._template(context.template_id)
+            template = await self._templates.for_meeting(meeting_id)
 
             self._set_status(meeting_id, "running", None)
             started = time.monotonic()
@@ -265,8 +265,10 @@ class NotesService:
             refs.update(
                 await self._repo.segment_refs(meeting_id, (cited & known) - set(window_refs))
             )
-            clean = validate_delta(result.output, items, refs)
-            plan = plan_merge(clean, items)
+            clean = validate_delta(result.output, items, refs, kinds=template.definition.kinds)
+            plan = plan_merge(
+                clean, items, discussion_room=discussion_room(items, window.segments[-1][1])
+            )
             revision = await self._repo.apply(
                 meeting_id,
                 plan,
@@ -287,6 +289,7 @@ class NotesService:
                     "merged": plan.merged,
                     "dropped": clean.dropped,
                     "blocked": plan.blocked,
+                    "capped": plan.capped,
                     "input_tokens": result.usage.input_tokens,
                     "output_tokens": result.usage.output_tokens,
                     "cache_read_tokens": result.usage.cache_read_tokens,
@@ -305,14 +308,6 @@ class NotesService:
         )
 
     # ---------------------------------------------------------------- helpers
-
-    async def _template(self, template_id: str | None) -> Template:
-        if template_id is None:
-            return GENERAL_TEMPLATE
-        try:
-            return await self._templates.get(template_id)
-        except NotFoundError:
-            return GENERAL_TEMPLATE
 
     async def _record(
         self,

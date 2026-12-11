@@ -182,7 +182,10 @@ class SourcePipeline:
             return
         samples = chunk.samples
         if self._offset is None:
-            self._offset = max(0, self._clock.samples() - len(samples))
+            # Place the first block by when it was captured, not when it is read:
+            # audio queued while other sources were still starting would
+            # otherwise be stamped late.
+            self._offset = max(0, self._clock.samples_at(chunk.captured_at) - len(samples))
         if self._on_audio is not None:
             self._on_audio(self.kind, samples)
 

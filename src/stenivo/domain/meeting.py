@@ -42,7 +42,7 @@ class MeetingCreate(_Model):
     title: Title | None = None  # server generates a dated default
     meeting_type: MeetingType = MeetingType.GENERAL
     mode: RecordingMode = RecordingMode.VIRTUAL
-    template_id: str | None = None  # defaults to the user's default template
+    template_id: str | None = None  # default: the type's built-in (D27)
     language: Annotated[str, StringConstraints(pattern=r"^[a-z]{2,3}(-[A-Z]{2})?$")] = "en"
     participants: list[ParticipantIn] = Field(default=[], max_length=MAX_PARTICIPANTS)
 
@@ -84,6 +84,8 @@ class MeetingDetail(_Model):
     mode: RecordingMode
     status: MeetingStatus
     template_id: str | None
+    template_name: str  # of the snapshot once recording started, else the current template
+    template_locked: bool  # recording started: the notes use a frozen copy (D28)
     language: str
     created_at: datetime
     updated_at: datetime

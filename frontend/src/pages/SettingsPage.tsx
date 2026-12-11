@@ -464,7 +464,11 @@ function ModelSelect({
 function DefaultTemplate({ values, locked, save }: FieldProps) {
   const templates = useQuery({ queryKey: ['templates'], queryFn: getTemplates })
   return (
-    <Field label="Default template" name="default_template_id" locked={locked}>
+    <Field
+      label="Default template (General and Custom meetings)"
+      name="default_template_id"
+      locked={locked}
+    >
       <select
         className={field}
         value={values.default_template_id}

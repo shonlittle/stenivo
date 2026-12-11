@@ -39,6 +39,10 @@ export interface MeetingDetail {
   mode: RecordingMode
   status: MeetingStatus
   template_id: string | null
+  /** Of the frozen copy once recording started, else of the current template. */
+  template_name: string
+  /** Recording started: the notes keep the template they started with. */
+  template_locked: boolean
   language: string
   created_at: string
   started_at: string | null
@@ -56,6 +60,8 @@ export interface MeetingCreate {
   title?: string
   meeting_type: MeetingType
   mode: RecordingMode
+  /** Omitted: the type's built-in template (or the default for General/Custom). */
+  template_id?: string
   participants: { display_name: string }[]
 }
 
@@ -364,11 +370,22 @@ export interface TemplateSection {
   guidance: string
 }
 
+export interface TemplateDefinition {
+  summary_guidance: string
+  sections: TemplateSection[]
+}
+
 export interface Template {
   id: string
   name: string
   description: string
   is_builtin: boolean
   version: number
-  definition: { summary_guidance: string; sections: TemplateSection[] }
+  definition: TemplateDefinition
+}
+
+export interface TemplatePatch {
+  name?: string
+  description?: string
+  definition?: TemplateDefinition
 }

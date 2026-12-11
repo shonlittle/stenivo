@@ -27,7 +27,7 @@ from stenivo.audio.pipeline import PipelineConfig, SourcePipeline
 from stenivo.audio.recorder import FlacRecorder
 from stenivo.audio.segmenter import SegmenterConfig
 from stenivo.audio.sources import ArraySource, Source
-from stenivo.audio.types import AudioEvent, SourceState, StatusEvent, UtteranceEvent
+from stenivo.audio.types import AudioEvent, Chunk, SourceState, StatusEvent, UtteranceEvent
 from stenivo.config import Settings
 from stenivo.domain.enums import AudioSource, RecordingMode
 from stenivo.secrets import MemorySecretStore
@@ -120,6 +120,58 @@ def test_engine_runs_both_sources_on_threads_and_drains_on_stop(tmp_path: Path) 
     assert rate == 16_000
     assert len(data) == pytest.approx(len(mic_audio), abs=2048)
     assert by_source[AudioSource.SYSTEM].relative_path.startswith("audio/meeting-1/")
+
+
+class QueuedSource(ArraySource):
+    """Like a sound card: blocks queue up from start(), stamped when they were captured."""
+
+    def __init__(self, kind: AudioSource, samples: np.ndarray, *, start_delay: float = 0.0) -> None:
+        super().__init__(kind, samples)
+        self._delay = start_delay
+        self._t0 = 0.0
+        self._index = 0
+
+    def start(self) -> None:
+        time.sleep(self._delay)  # e.g. the tap helper getting ready
+        super().start()
+        self._t0 = time.monotonic()
+
+    def read(self, timeout: float) -> Chunk | None:
+        block = 1024
+        captured_at = self._t0 + (self._index + 1) * block / 16_000
+        if self.exhausted or captured_at > time.monotonic():
+            time.sleep(min(timeout, 0.01))
+            return None
+        samples = self._samples[self._index * block : (self._index + 1) * block]
+        self._index += 1
+        self._pos = self._index * block
+        return Chunk(samples=samples, captured_at=captured_at)
+
+
+def test_a_slow_starting_source_does_not_shift_the_other_ones_timeline() -> None:
+    # The mic opens first; system audio takes 0.8 s to start (the tap helper
+    # takes ~3 s in a real call). Mic audio queued meanwhile must stay at
+    # its real time, and system audio must start at 0.8 s, not at zero.
+    mic_audio = np.concatenate([tone(0.6), silence(2.0)])
+    system_audio = np.concatenate([silence(0.3), tone(0.8, freq=440), silence(1.0)])
+    sources: dict[AudioSource, Source] = {
+        AudioSource.MIC: QueuedSource(AudioSource.MIC, mic_audio),
+        AudioSource.SYSTEM: QueuedSource(AudioSource.SYSTEM, system_audio, start_delay=0.8),
+    }
+    events = Collector()
+    engine = CaptureEngine(
+        sources,
+        events,
+        PipelineConfig(segmenter=FAST.segmenter, echo_gate_seconds=0, device_lost_after_seconds=30),
+    )
+    engine.start()
+    time.sleep(3.0)
+    engine.stop()
+
+    [mic] = events.utterances(AudioSource.MIC)
+    [system] = events.utterances(AudioSource.SYSTEM)
+    assert mic.utterance.start_ms < 200
+    assert system.utterance.start_ms == pytest.approx(1100, abs=250)
 
 
 def test_engine_pause_resume_controls_clock() -> None:

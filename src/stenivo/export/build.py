@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from stenivo.domain.template import GENERAL_TEMPLATE, Template
 from stenivo.export.model import (
     ExportMeeting,
     ExportNote,
@@ -14,7 +13,6 @@ from stenivo.export.model import (
     ExportSummary,
     MeetingExport,
 )
-from stenivo.storage.errors import NotFoundError
 from stenivo.storage.meetings import MeetingRepository
 from stenivo.storage.notes import NotesRepository
 from stenivo.storage.templates import TemplateRepository
@@ -60,7 +58,7 @@ async def build_export(
         rolling = (await notes.progress(meeting_id)).rolling_summary
         summary = ExportSummary(kind="rolling", text=rolling) if rolling else None
 
-    template = await _template(templates, detail.template_id)
+    template = await templates.for_meeting(detail.id)
     return MeetingExport(
         exported_at=now or datetime.now(UTC),
         meeting=ExportMeeting(
@@ -102,12 +100,3 @@ async def build_export(
         manual_notes=detail.manual_notes,
         transcript=segments,
     )
-
-
-async def _template(templates: TemplateRepository, template_id: str | None) -> Template:
-    if template_id is None:
-        return GENERAL_TEMPLATE
-    try:
-        return await templates.get(template_id)
-    except NotFoundError:
-        return GENERAL_TEMPLATE

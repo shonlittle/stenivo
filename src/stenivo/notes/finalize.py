@@ -23,7 +23,6 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel
 
-from stenivo.domain.template import GENERAL_TEMPLATE, Template
 from stenivo.domain.user_settings import UserSettings
 from stenivo.llm.base import LLMProvider, LLMResult, NotConfiguredError, ProviderError, Usage
 from stenivo.log import content
@@ -39,7 +38,6 @@ from stenivo.notes.final_prompts import (
 from stenivo.notes.merge import plan_merge, validate_merges
 from stenivo.notes.schemas import ChunkDigest, FinalNotes, NotesDelta
 from stenivo.notes.validate import SegmentRef, validate_delta
-from stenivo.storage.errors import NotFoundError
 from stenivo.storage.notes import LlmCallRepository, NotesRepository, count_words
 from stenivo.storage.settings_store import SettingsStore
 from stenivo.storage.templates import TemplateRepository
@@ -116,7 +114,7 @@ class Finalizer:
         provider = self._provider_factory(user)
         model = user.final_model
         context = await self._repo.context(meeting_id)
-        template = await self._template(context.template_id)
+        template = await self._templates.for_meeting(meeting_id)
         manual = await self._repo.manual_notes(meeting_id)
         total_words = sum(count_words(seg.text) for seg, _ in segments)
 
@@ -161,6 +159,7 @@ class Finalizer:
                 manual_notes=manual,
                 transcript=transcript,
                 digests=digests,
+                duration_ms=segments[-1][1],
             ),
             output_type=FinalNotes,
         )
@@ -177,6 +176,7 @@ class Finalizer:
             ),
             items,
             refs,
+            kinds=template.definition.kinds,
         )
         plan = plan_merge(clean, items)
         merges = validate_merges(final.merge, items)
@@ -256,11 +256,3 @@ class Finalizer:
             latency_ms=round((time.monotonic() - started) * 1000),
             status=status,
         )
-
-    async def _template(self, template_id: str | None) -> Template:
-        if template_id is None:
-            return GENERAL_TEMPLATE
-        try:
-            return await self._templates.get(template_id)
-        except NotFoundError:
-            return GENERAL_TEMPLATE

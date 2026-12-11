@@ -123,7 +123,6 @@ src/stenivo/
     retrieval.py          # M12, pure: rank meetings, matching lines + neighbours, fair word budget
     library_prompts.py    # M12: planning and answer prompts (dates in the user part)
     library.py            # LibraryChatService: plan → FTS search → pack → answer → check
-  templates/              # template registry; "general" seeded in Phase 1
   session/
     controller.py         # SessionController finite-state machine
     recovery.py           # interrupted-meeting detection & resume
@@ -175,6 +174,11 @@ user explicitly maps it in the UI. Labels are stored per segment as
 4. Segmenter → utterance with `(start_ms, end_ms)` relative to meeting start, paused time excluded.
 5. Watchdog: "no system audio" 20 s after start / 90 s mid-call, with routing guidance.
 6. Device loss: PortAudio error/`CallbackAbort` or no callbacks for 2 s → `source.lost` event, auto-retry every 2 s (re-initialise PortAudio to refresh the device list), resume on the same device name or surface a device picker. Other source keeps recording.
+
+The meeting clock starts when the first source opens, and each source places
+its first block by the block's capture time, so a source that is slow to start
+(the tap helper takes ~3 s) doesn't shift the other source's timeline: before
+this, mic lines in a real call were stamped ~3 s later than the call's lines.
 
 Pause = streams stay open, chunks discarded, meeting clock frozen (keeps the
 device warm and avoids re-permission prompts). Stop = streams closed, queues
@@ -290,6 +294,39 @@ Action item fields: `description`, `owner | None`, `due | None` (text as said
 Prompt and validator require evidence for every item; **owner/due must be
 null unless explicitly stated** in the cited segments. A post-validator drops
 items whose evidence ids are not in the window or known state.
+
+**Templates** (M13, `domain/template.py`, `storage/templates.py`): a template
+is data — which of the six note kinds the notes use, each section's title and
+what to look for, and summary guidance (D26). Ten built-ins (General plus one
+per meeting type; Custom uses the default) are upserted at startup by
+`sync_builtins` and are read-only; custom templates are rows made by
+duplicating any template (`POST /templates`), with slug ids from the name.
+A new meeting gets its type's built-in (General and Custom: the default
+template from Settings, falling back to General if that was deleted); the
+template can change until recording starts (D27). When recording first
+starts, `SessionStore.mark_started` stores a snapshot of it in
+`meetings.template_snapshot_json` (cleared if the start is rolled back); the
+notes passes, the post-meeting pass, export and the meeting page all read the
+template through `TemplateRepository.for_meeting` (snapshot, else current
+template, else General), so editing or deleting a template never changes a
+meeting that has recorded (D28). Deleting a custom template moves meetings
+that used it to General and resets the default template if it pointed there.
+
+Template text from custom templates is user text, so the system prompt keeps
+it in `<template_sections>` and `<summary_guidance>` blocks, escaped and
+folded onto one line, with the rule that it only says what to look for and
+never changes the rules, the output format or the evidence each item needs;
+the fixed rules follow it. New items of kinds the template doesn't list are
+dropped by `validate_delta(kinds=...)`. The system prompt is still stable per
+template, so prompt caching keeps working.
+
+**Topic budget** (`notes/budget.py`): discussion points are topics, not
+remarks — a real one-hour call once produced 102 of them. The user message
+gives the meeting time so far and a target of about one topic per 6 minutes
+(4 to 20); the system prompt says to fold continuing talk into an existing
+topic. The merge step refuses new discussion points beyond target + 4
+(`capped` in the pass log), and the post-meeting pass is told the target and
+merges discussion points by topic, not only by wording.
 
 **Merge & dedupe** (`notes/merge.py`, deterministic, unit/property tested):
 - `update`/`resolve` must reference existing ids, otherwise discarded.
@@ -427,7 +464,8 @@ never logged; `llm_calls` rows have no meeting id.
 ## 9. Data model (SQLite)
 
 ```
-meetings(id PK uuid, title, meeting_type, template_id FK, status, mode,
+meetings(id PK uuid, title, meeting_type, template_id FK, template_snapshot_json,
+         status, mode,
          created_at, started_at, ended_at, duration_ms, language,
          summary_preview, transcription_provider, llm_provider,
          used_external_processing bool)            -- hard delete only
@@ -517,7 +555,9 @@ REST (`/api`, JSON, Pydantic models, token header):
 | POST | `/retention/run` | clean up now |
 | GET | `/info` | app version and where the *next* meeting is processed (from Settings) |
 | PUT/DELETE | `/settings/credentials/{provider}` | write-only; GET returns `{configured: bool}` |
-| GET | `/templates` | template list (Phase 1: General only) |
+| GET/POST | `/templates` | built-ins (General first) then custom ones / duplicate one (`{from_id, name?}`) as a custom template |
+| GET/PATCH/DELETE | `/templates/{id}` | one template / edit or delete a custom one (built-ins 409); validation: 1–8 sections, one per kind, titles ≤ 80, guidance ≤ 500 |
+| GET | `/meetings/{id}/template` | the template the meeting's notes use (its snapshot once recording started) |
 | GET | `/health` | readiness incl. model loaded, permissions |
 
 WebSocket `/api/meetings/{id}/events`: server → client events `hello`
@@ -563,8 +603,12 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
   Each field saves on change; environment-locked fields are read-only. Device
   and model changes apply to the next recording; a meeting in progress keeps
   the Whisper model it started with.
-- **Templates**: the built-in General template (read-only) and the
-  specialised templates marked as coming soon.
+- **Templates**: built-ins (read-only) and your own, each with *Duplicate*;
+  custom ones have an editor (name, description, summary guidance, sections:
+  kind, title, guidance, reorder, add/remove) and delete-with-confirm. New
+  meeting shows the template the type picks with a *Change* select; the
+  meeting page's Details tab shows the template used, and the AI notes use
+  its section titles and order.
 - Theme: system / light / dark via CSS variables; one shared preference for
   the sidebar toggle and Settings (stored locally, so it applies before the
   backend answers).

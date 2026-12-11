@@ -22,10 +22,15 @@ class MeetingClock:
         self._paused_at: float | None = None
         self._paused_total = 0.0
 
-    def start(self) -> None:
+    def now(self) -> float:
+        """The clock's time source (monotonic seconds), e.g. to start it later at this moment."""
+        return self._time()
+
+    def start(self, at: float | None = None) -> None:
+        """Start the clock, at ``at`` (a ``now()`` value from earlier) or now."""
         with self._lock:
             if self._started_at is None:
-                self._started_at = self._time()
+                self._started_at = self._time() if at is None else at
 
     def pause(self) -> None:
         with self._lock:
@@ -48,6 +53,22 @@ class MeetingClock:
                 return self._offset
             end = self._paused_at if self._paused_at is not None else self._time()
             return self._offset + end - self._started_at - self._paused_total
+
+    def seconds_at(self, moment: float) -> float:
+        """Meeting time at an earlier ``moment`` (a ``now()`` value), e.g. when audio arrived.
+
+        Moments before the start count as the start. Pauses already over are
+        subtracted in full, so this is exact for moments since the last resume:
+        it's used to place a source's first audio block, never deep history.
+        """
+        with self._lock:
+            if self._started_at is None:
+                return self._offset
+            end = moment if self._paused_at is None else min(moment, self._paused_at)
+            return self._offset + max(0.0, end - self._started_at - self._paused_total)
+
+    def samples_at(self, moment: float) -> int:
+        return round(self.seconds_at(moment) * SAMPLE_RATE)
 
     def ms(self) -> int:
         return round(self.seconds() * 1000)

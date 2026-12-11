@@ -4,7 +4,6 @@ import type {
   RetentionPreview,
   RetentionStatus,
   SettingsView,
-  Template,
   UserSettings,
 } from './types'
 
@@ -38,4 +37,4 @@ export function previewRetention(audioDays: number | null, meetingDays: number |
 export const runRetention = () =>
   apiFetch<RetentionStatus>('/retention/run', { method: 'POST', body: '{}' })
 
-export const getTemplates = () => apiFetch<Template[]>('/templates')
+export { getTemplates } from './templates'
