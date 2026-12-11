@@ -225,3 +225,37 @@ test('a job interview uses the interview template for its notes', async ({ page 
   await page.getByRole('tab', { name: 'Details' }).click()
   await expect(page.getByText('Job interview', { exact: true }).last()).toBeVisible()
 })
+
+test('an action item from a meeting can be ticked on the Action items page', async ({ page }) => {
+  await page.goto('/meetings/new')
+  await page.getByLabel('Title').fill('E2E tasks')
+  await page.getByRole('button', { name: 'Start recording' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Before you record' })
+  await dialog.getByLabel(/participants know/i).check()
+  await dialog.getByRole('button', { name: 'Start recording' }).click()
+  await expect(page).toHaveURL(/\/meetings\/[\w-]+\/live$/)
+  const transcript = page.getByLabel('Transcript')
+  await expect(transcript.getByText('Others', { exact: true }).first()).toBeVisible({
+    timeout: 15_000,
+  })
+  await page.getByRole('button', { name: 'Stop' }).click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('tab', { name: 'AI notes' }).click()
+  await expect(page.getByRole('region', { name: 'Summary' })).toContainText('Demo summary', {
+    timeout: 15_000,
+  })
+
+  await page.getByRole('link', { name: 'Action items' }).click()
+  const task = 'Demo action item: share these notes with the team.'
+  // The synthetic transcript states no deadline, so the item has no date.
+  const row = page
+    .getByRole('region', { name: 'No date' })
+    .getByRole('listitem')
+    .filter({ hasText: 'E2E tasks' })
+  await expect(row.getByText(task)).toBeVisible()
+  await row.getByRole('checkbox', { name: `Mark "${task}" done` }).click()
+  await expect(page.getByRole('listitem').filter({ hasText: 'E2E tasks' })).toHaveCount(0)
+
+  await page.getByRole('combobox', { name: 'Status' }).selectOption('done')
+  await expect(page.getByRole('listitem').filter({ hasText: 'E2E tasks' })).toHaveCount(1)
+})

@@ -80,6 +80,7 @@ src/stenivo/
   events.py               # EventBus + typed event models
   domain/                 # pure Pydantic models & enums (no I/O)
     meeting.py transcript.py notes.py template.py session.py
+    action_items.py due_dates.py   # M14: page models, deadline reader
     speakers.py           # voice grouping: online clusters, window runs, end-of-meeting re-cluster
   audio/
     types.py              # Chunk, Utterance, Level/Status/Warning/Utterance events
@@ -131,6 +132,7 @@ src/stenivo/
     db.py models.py fts.py errors.py
     meetings.py templates.py settings_store.py retention.py chat.py
     library_chat.py       # threads + LibrarySearch (FTS over finished meetings)
+    action_items.py       # action items across meetings (query, repeats, due groups)
     migrations/           # Alembic
   export/
     model.py              # MeetingExport (JSON schema v1, committed in schemas/)
@@ -138,7 +140,7 @@ src/stenivo/
   secrets.py              # Keychain (keyring) store + write-only Credentials
   api/
     deps.py auth.py
-    routes/ meetings.py session.py notes.py chat.py library_chat.py export.py
+    routes/ meetings.py session.py notes.py chat.py library_chat.py export.py action_items.py
             devices.py settings.py templates.py retention.py
     ws.py
   session/power.py        # keep-awake while recording (caffeinate), sleep detection
@@ -429,6 +431,30 @@ the next time the thread is read and the answer is marked *sources deleted*.
 Failures save nothing and use the same messages as meeting chat. Content is
 never logged; `llm_calls` rows have no meeting id.
 
+### Action items across meetings (M14, D29–D32)
+
+There is no separate table: an action item is a `note_items` row of kind
+`action_item`, so the *Action items* page and the meeting's AI notes edit the
+same row through the same PATCH, which locks it against AI changes as usual.
+`storage.action_items` lists action items from every meeting that has started
+(D30; drafts have none), with filters for status (default open), owner (exact,
+or none), meeting type, meeting date range (local days), due group and text
+(words matched with `LIKE`, wildcards escaped). Items whose owner and text are
+the same after folding case, accents, punctuation and spacing are grouped
+under the newest meeting's item with links to the others (D31); ticking the
+group ticks each. Due groups are Overdue, This week (to Sunday), Later and No
+date; counts per group ignore the due filter. No AI call is involved.
+
+**Due dates** (D32): `domain.due_dates.parse(due_text, meeting_day)` reads the
+deadline as said, relative to the meeting's local day, and returns a date only
+when there is one reading ("Friday", "this week", "next week" → Friday of next
+week, "by the 18th", "18 Dec", "in two weeks"); "next Friday", "12/18", "soon"
+or a weekday said on that same weekday give none. The notes repository fills
+`note_items.due_date` for unlocked action items on every write; a user edit to
+the due text re-reads it, and the user can set or clear the date directly.
+Migration `0005` filled it once for items written before M14. The JSON export
+is unchanged (it carries `due_text`).
+
 ## 8. Session lifecycle
 
 ```
@@ -558,6 +584,8 @@ REST (`/api`, JSON, Pydantic models, token header):
 | GET/POST | `/templates` | built-ins (General first) then custom ones / duplicate one (`{from_id, name?}`) as a custom template |
 | GET/PATCH/DELETE | `/templates/{id}` | one template / edit or delete a custom one (built-ins 409); validation: 1–8 sections, one per kind, titles ≤ 80, guidance ≤ 500 |
 | GET | `/meetings/{id}/template` | the template the meeting's notes use (its snapshot once recording started) |
+| GET | `/action-items` | action items across meetings: `status`, `owner`/`no_owner`, `meeting_type`, `date_from`/`date_to` (local days), `due`, `q`, `limit`/`offset`; repeats grouped, counts per due group |
+| GET | `/action-items/owners` | owners named on action items, one spelling each (for the filter) |
 | GET | `/health` | readiness incl. model loaded, permissions |
 
 WebSocket `/api/meetings/{id}/events`: server → client events `hello`
@@ -575,7 +603,7 @@ loses only level updates; otherwise it receives `resync` and reconnects.
 
 Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
 `/meetings/:id` (detail, `?segment=N` opens the transcript at a line),
-`/ask` and `/ask/:threadId`, `/templates`, `/settings`.
+`/action-items`, `/ask` and `/ask/:threadId`, `/templates`, `/settings`.
 
 - **Active meeting**: compact header (title inline-edit, mode chips, mic/system
   meters with status dots, timer, Start/Pause/Resume/Stop, red REC badge);
@@ -592,6 +620,12 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
   AI notes (final summary + sections, evidence → Transcript tab) · Ask ·
   Transcript · My notes · People (participants, speaker matching) · Details;
   Export menu and Delete.
+- **Action items**: open items grouped by due (Overdue, This week, Later, No
+  date) with counts that double as filters; status, owner, meeting type,
+  meeting dates and search in the URL; each row has a done checkbox, owner,
+  due date (with the words said as a tooltip), a link to the meeting at the
+  supporting line, "also in N meetings" for repeats, and an inline editor
+  (text, owner, due date).
 - **Ask**: conversation list (new, select), title with rename and delete,
   filters (from/to date, meeting type; saved on the thread), questions and
   answers; each answer lists its source meetings with timestamp links that

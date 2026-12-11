@@ -19,6 +19,7 @@ from stenivo.secrets import Credentials, KeychainSecretStore, MemorySecretStore,
 from stenivo.session.controller import SessionController, SourceFactory
 from stenivo.session.hub import EventHub
 from stenivo.session.power import KeepAwake, NoKeepAwake, default_keep_awake
+from stenivo.storage.action_items import ActionItemRepository
 from stenivo.storage.chat import ChatRepository
 from stenivo.storage.db import Database
 from stenivo.storage.library_chat import LibrarySearch, ThreadRepository
@@ -66,6 +67,7 @@ class Services:
     session_store: SessionStore
     notes_repo: NotesRepository
     notes: NotesService
+    action_items: ActionItemRepository
     finalizer: Finalizer
     chat: ChatService
     library_chat: LibraryChatService
@@ -177,6 +179,7 @@ class Services:
             session_store=session_store,
             notes_repo=notes_repo,
             notes=notes,
+            action_items=ActionItemRepository(db),
             finalizer=finalizer,
             chat=chat,
             library_chat=library_chat,

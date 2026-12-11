@@ -209,8 +209,22 @@ class DemoLLMProvider:
             )
         else:
             text = "Demo summary of the condensed parts. A real summary needs an API key."
+        # One action item, so the Action items page has something to show in the
+        # demo. No owner or deadline: the synthetic transcript states neither, and
+        # validation would drop them anyway (no invented facts).
+        task = (
+            [
+                NewItem(
+                    kind=NoteKind.ACTION_ITEM,
+                    text="Demo action item: share these notes with the team.",
+                    evidence=[int(lines[-1][0])],
+                )
+            ]
+            if lines
+            else []
+        )
         output: BaseModel = (
-            FinalNotes(executive_summary=text)
+            FinalNotes(executive_summary=text, add=task)
             if output_type is FinalNotes
             else ChunkDigest(summary=text)
         )
