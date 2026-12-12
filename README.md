@@ -36,6 +36,10 @@ the conversation. No bot joins your call.
   deadline said in the meeting ("by Friday", "18 Dec") becomes a date when it
   is unambiguous; a task repeated word for word in several meetings is listed
   once.
+- **Follow-up drafts**: after a meeting, one click writes the follow-up email
+  (decisions, action items with owners and dates) from its summary and notes.
+  Add an instruction like "for the client, more formal", edit it, then copy
+  it or open it in your mail app. Stenivo never sends anything itself.
 - Your own notes alongside the AI notes, never overwritten.
 - **Ask** a meeting, live or afterwards ("What did we decide about pricing?"):
   answers come only from its transcript and link to the lines they rest on;

@@ -266,6 +266,23 @@ class ChatMessage(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
+class FollowupDraft(Base):
+    """The follow-up email drafted from a finished meeting (M15, D36). One per meeting."""
+
+    __tablename__ = "followup_drafts"
+
+    meeting_id: Mapped[str] = mapped_column(_meeting_fk(), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text)
+    instruction: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    edited: Mapped[bool] = mapped_column(Boolean, default=False)
+    unknown_names_json: Mapped[list[str]] = mapped_column(JSON, default=list)
+    model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    prompt_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
 class ChatThread(Base):
     """A conversation across meetings (M12, D23). Titles and filters only; no content."""
 

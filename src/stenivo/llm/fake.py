@@ -10,16 +10,18 @@ after the meeting, so the UI can be shown without an API key
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import cast
 
 from pydantic import BaseModel
 
 from stenivo.chat.schemas import ChatAnswer, LibraryAnswer, SearchPlan
 from stenivo.domain.enums import NoteKind
 from stenivo.llm.base import LLMResult, ProviderError, Usage
-from stenivo.notes.schemas import ChunkDigest, FinalNotes, NewItem, NotesDelta
+from stenivo.notes.schemas import ChunkDigest, FinalNotes, FollowupDraft, NewItem, NotesDelta
 
 Step = BaseModel | ProviderError | Callable[[str, str], BaseModel]
 
@@ -76,6 +78,7 @@ _LINE = re.compile(r"^\[seg:(\d+) (\d\d:\d\d:\d\d) ([^\]]*)\] (.*)$", re.MULTILI
 _QUESTION = re.compile(r"<question>\n(.*?)\n</question>", re.DOTALL)
 _MEETING = re.compile(r"<meeting>\n(.*?)\n</meeting>", re.DOTALL)
 _TITLE = re.compile(r"^Title: (.*)$", re.MULTILINE)
+_NOTES = re.compile(r"<notes>\n(.*?)\n</notes>", re.DOTALL)
 
 
 _DEMO_KINDS = (
@@ -104,6 +107,8 @@ class DemoLLMProvider:
         max_tokens: int,
         context: str = "",
     ) -> LLMResult[T]:
+        if output_type is FollowupDraft:
+            return await self._followup(user, output_type)
         if output_type is ChatAnswer:
             return await self._chat(context, output_type)
         if output_type is SearchPlan:
@@ -194,6 +199,34 @@ class DemoLLMProvider:
             output=output_type.model_validate(answer.model_dump()),
             model="demo",
             usage=Usage(input_tokens=len(user) // 4, output_tokens=40),
+            latency_ms=200,
+        )
+
+    async def _followup[T: BaseModel](self, user: str, output_type: type[T]) -> LLMResult[T]:
+        """A plain draft listing the notes as they are; owners only as the notes have them."""
+        title = (_TITLE.search(user) or [None, "the meeting"])[1]
+        notes_match = _NOTES.search(user)
+        notes = cast(list[dict[str, str]], json.loads(notes_match.group(1)) if notes_match else [])
+        lines = ["Hi all,", "", f"Thanks for joining {title}. This is a demo follow-up.", ""]
+        people: list[str] = []
+        for heading, kind in (("Decisions", "decision"), ("Action items", "action_item")):
+            rows = [n for n in notes if n.get("kind") == kind and n.get("status") != "done"]
+            if not rows:
+                continue
+            lines.append(f"{heading}:")
+            for note in rows:
+                extra = [v for v in (note.get("owner"), note.get("due_said")) if v]
+                lines.append(f"- {note['text']}" + (f" ({', '.join(extra)})" if extra else ""))
+                if note.get("owner"):
+                    people.append(note["owner"])
+            lines.append("")
+        lines.append("A real draft needs an Anthropic API key.")
+        draft = FollowupDraft(subject=f"Follow-up: {title}", body="\n".join(lines), people=people)
+        await asyncio.sleep(0.2)
+        return LLMResult(
+            output=output_type.model_validate(draft.model_dump()),
+            model="demo",
+            usage=Usage(input_tokens=len(user) // 4, output_tokens=120),
             latency_ms=200,
         )
 

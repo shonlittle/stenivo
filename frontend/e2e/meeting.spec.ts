@@ -259,3 +259,43 @@ test('an action item from a meeting can be ticked on the Action items page', asy
   await page.getByRole('combobox', { name: 'Status' }).selectOption('done')
   await expect(page.getByRole('listitem').filter({ hasText: 'E2E tasks' })).toHaveCount(1)
 })
+
+test('a finished meeting gets a follow-up draft to copy or open in Mail', async ({ page }) => {
+  await page.goto('/meetings/new')
+  await page.getByLabel('Title').fill('E2E follow-up')
+  await page.getByRole('button', { name: 'Start recording' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Before you record' })
+  await dialog.getByLabel(/participants know/i).check()
+  await dialog.getByRole('button', { name: 'Start recording' }).click()
+  await expect(page).toHaveURL(/\/meetings\/[\w-]+\/live$/)
+  await expect(
+    page.getByLabel('Transcript').getByText('Others', { exact: true }).first(),
+  ).toBeVisible({
+    timeout: 15_000,
+  })
+  await page.getByRole('button', { name: 'Stop' }).click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('tab', { name: 'AI notes' }).click()
+  await expect(page.getByRole('region', { name: 'Summary' })).toContainText('Demo summary', {
+    timeout: 15_000,
+  })
+
+  await page.getByRole('tab', { name: 'Follow-up' }).click()
+  await page.getByRole('textbox', { name: 'Instruction (optional)' }).fill('short')
+  await page.getByRole('button', { name: 'Write follow-up' }).click()
+  const draft = page.getByRole('form', { name: 'Follow-up draft' })
+  await expect(draft.getByLabel('Subject')).toHaveValue('Follow-up: E2E follow-up')
+  await expect(draft.getByLabel('Message')).toHaveValue(/Demo action item: share these notes/)
+  await expect(draft.getByRole('link', { name: 'Open in Mail' })).toHaveAttribute(
+    'href',
+    /^mailto:\?subject=Follow-up%3A%20E2E%20follow-up&body=/,
+  )
+
+  // An edit survives a reload.
+  await draft.getByLabel('Subject').fill('Thanks for today')
+  await draft.getByRole('button', { name: 'Save changes' }).click()
+  await expect(draft.getByText(/Edited by you/)).toBeVisible()
+  await page.reload()
+  await page.getByRole('tab', { name: 'Follow-up' }).click()
+  await expect(page.getByLabel('Subject')).toHaveValue('Thanks for today')
+})
