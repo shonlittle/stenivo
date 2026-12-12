@@ -14,6 +14,7 @@ from stenivo.llm.anthropic_provider import AnthropicProvider
 from stenivo.llm.base import LLMProvider
 from stenivo.llm.fake import DemoLLMProvider
 from stenivo.notes.finalize import Finalizer
+from stenivo.notes.followup import FollowupService
 from stenivo.notes.service import NotesService
 from stenivo.secrets import Credentials, KeychainSecretStore, MemorySecretStore, SecretStore
 from stenivo.session.controller import SessionController, SourceFactory
@@ -22,6 +23,7 @@ from stenivo.session.power import KeepAwake, NoKeepAwake, default_keep_awake
 from stenivo.storage.action_items import ActionItemRepository
 from stenivo.storage.chat import ChatRepository
 from stenivo.storage.db import Database
+from stenivo.storage.followup import FollowupRepository
 from stenivo.storage.library_chat import LibrarySearch, ThreadRepository
 from stenivo.storage.meetings import MeetingRepository
 from stenivo.storage.notes import LlmCallRepository, NotesRepository
@@ -70,6 +72,7 @@ class Services:
     action_items: ActionItemRepository
     finalizer: Finalizer
     chat: ChatService
+    followup: FollowupService
     library_chat: LibraryChatService
     sessions: SessionController
     recovered: tuple[str, ...]  # meetings found interrupted at startup
@@ -138,6 +141,15 @@ class Services:
             settings=settings,
             provider_factory=provider_factory,
         )
+        followup = FollowupService(
+            repo=FollowupRepository(db),
+            meetings=meetings,
+            notes=notes_repo,
+            templates=templates,
+            ledger=ledger,
+            settings=settings,
+            provider_factory=provider_factory,
+        )
         library_chat = LibraryChatService(
             threads=ThreadRepository(db),
             search=LibrarySearch(db),
@@ -182,6 +194,7 @@ class Services:
             action_items=ActionItemRepository(db),
             finalizer=finalizer,
             chat=chat,
+            followup=followup,
             library_chat=library_chat,
             sessions=sessions,
             recovered=tuple(recovered),

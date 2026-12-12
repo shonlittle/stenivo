@@ -117,6 +117,7 @@ src/stenivo/
     scheduler.py          # NotesTrigger: time/word thresholds, coalescing, backoff
     service.py            # NotesService: per-meeting runner, passes, ledger, events
     finalize.py           # Finalizer: post-meeting consolidation & summary (map-reduce when long)
+    followup.py           # M15: follow-up email drafts from summary + notes
   chat/                   # meeting chat (M11): ask one meeting; ask across meetings (M12)
     schemas.py            # ChatAnswer; SearchPlan and LibraryAnswer (M12)
     prompts.py            # stable system prompt, cached meeting context, history + question
@@ -455,6 +456,29 @@ the due text re-reads it, and the user can set or clear the date directly.
 Migration `0005` filled it once for items written before M14. The JSON export
 is unchanged (it carries `due_text`).
 
+### Follow-up drafts (M15, D33–D36)
+
+`notes.followup.FollowupService` writes the follow-up email for a finished
+meeting (status completed or needs attention, with notes or a summary). One
+structured call (`final_model`, `purpose=followup`, `followup-v1`) returns
+`FollowupDraft` (subject, plain-text body, the names it mentions). Its input is
+the meeting's title, local date and participant names, the final summary and
+the non-deleted notes in the template's section order, with owner, due date,
+due text and status (D34). There is no transcript, so every point is one the
+notes already back with evidence. The user's optional instruction (≤ 300
+characters) sits in its own escaped `<instruction>` block and may change tone,
+length and audience only. The system prompt forbids new facts, owners, dates
+and promises, and treats meeting data as untrusted. After the call, names
+the body mentions that match no participant or note owner are stored as
+`unknown_names` and shown as a "check names" warning; nothing is rewritten.
+
+One draft per meeting (`followup_drafts`, D36): writing replaces it, except
+over a user edit, which needs `replace` (409 `edited` otherwise). It is deleted
+with the meeting, never logged and not exported. Stenivo never sends (D35):
+the UI offers *Copy* and a `mailto:` link to participants with an email
+address (only *Copy* when the link would be too long). Failures save nothing
+and use the chat error messages.
+
 ## 8. Session lifecycle
 
 ```
@@ -520,6 +544,8 @@ notes_revisions(id, meeting_id FK, revision, snapshot_json, created_at)
 chat_messages(id, meeting_id FK, role ENUM(user, assistant), text, evidence_json,
          not_in_meeting, partial, model, created_at)   -- meeting chat (D20); not exported
 chat_threads(id, title, filters_json, created_at, updated_at)   -- asking across meetings (D23)
+followup_drafts(meeting_id PK/FK, subject, body, instruction NULL, edited bool,
+         unknown_names_json, model, prompt_version, created_at, updated_at)   -- M15, one per meeting
 chat_thread_messages(id, thread_id FK, role, text, evidence_json, not_found, partial,
          model, created_at)   -- citations are segment ids, no FK (dropped when read once gone)
 meeting_fts      -- FTS5 over title, participants, summary, notes, manual notes;
@@ -571,6 +597,7 @@ REST (`/api`, JSON, Pydantic models, token header):
 | POST/PATCH/DELETE | `/meetings/{id}/notes`, `/notes/{note_id}` | user add/edit (locks) / delete (tombstone) |
 | PUT | `/meetings/{id}/manual-notes` | user notes (debounced autosave) |
 | POST | `/meetings/{id}/notes/refresh` | on-demand incremental pass (202; coalesces) |
+| GET/POST/PUT/DELETE | `/meetings/{id}/followup` | draft, busy flag, readiness and participants' emails / write (`instruction`, `replace`; 409 not finished, no notes, edited, no key) / save an edit / discard |
 | GET/POST/DELETE | `/meetings/{id}/chat` | chat history and busy flag / ask (returns the saved question and answer; 409 while another is answered, no transcript or no key; 503 provider down) / clear |
 | GET/POST | `/chat/threads` | conversations across meetings, most recent first / create (title, filters) |
 | GET/PATCH/DELETE | `/chat/threads/{id}` | messages with resolved citations and sources, busy flag / rename or change filters / delete |
@@ -618,7 +645,8 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
   live in the URL so Back returns to the same list.
 - **Detail** (after Stop: finalizing, completed, needs attention): tabs
   AI notes (final summary + sections, evidence → Transcript tab) · Ask ·
-  Transcript · My notes · People (participants, speaker matching) · Details;
+  Follow-up (write with an optional instruction, edit, Copy, Open in Mail,
+  Rewrite, Discard; "check names" warning) · Transcript · My notes · People (participants, speaker matching) · Details;
   Export menu and Delete.
 - **Action items**: open items grouped by due (Overdue, This week, Later, No
   date) with counts that double as filters; status, owner, meeting type,

@@ -449,3 +449,28 @@ export interface TemplatePatch {
   description?: string
   definition?: TemplateDefinition
 }
+
+// ------------------------------------------------------------ follow-up drafts (M15)
+
+export interface FollowupDraft {
+  subject: string
+  body: string
+  instruction: string | null
+  /** Changed by the user since it was written. */
+  edited: boolean
+  /** Named in the draft, but not a participant or a note's owner. */
+  unknown_names: string[]
+  model: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface FollowupState {
+  meeting_id: string
+  draft: FollowupDraft | null
+  busy: boolean
+  ready: boolean
+  reason: string | null
+  /** Participants' email addresses. */
+  recipients: string[]
+}

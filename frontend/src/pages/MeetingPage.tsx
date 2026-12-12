@@ -9,6 +9,7 @@ import { ChatPanel } from '../components/ChatPanel'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { ConsentDialog } from '../components/ConsentDialog'
 import { ExportMenu } from '../components/ExportMenu'
+import { FollowupPanel } from '../components/FollowupPanel'
 import { LevelMeter } from '../components/LevelMeter'
 import { ManualNotes } from '../components/ManualNotes'
 import { PeoplePanel } from '../components/PeoplePanel'
@@ -38,12 +39,13 @@ import {
   type SourceName,
 } from '../lib/types'
 
-type TabKey = 'transcript' | 'ai' | 'ask' | 'notes' | 'people' | 'details'
+type TabKey = 'transcript' | 'ai' | 'ask' | 'followup' | 'notes' | 'people' | 'details'
 
 const TAB_LABELS: Record<TabKey, string> = {
   transcript: 'Transcript',
   ai: 'AI notes',
   ask: 'Ask',
+  followup: 'Follow-up',
   notes: 'My notes',
   people: 'People',
   details: 'Details',
@@ -51,7 +53,7 @@ const TAB_LABELS: Record<TabKey, string> = {
 
 /** After recording ends the page becomes a tabbed review of the meeting. */
 const REVIEW = new Set<MeetingStatus>(['finalizing', 'completed', 'needs_attention'])
-const REVIEW_TABS: TabKey[] = ['ai', 'ask', 'transcript', 'notes', 'people', 'details']
+const REVIEW_TABS: TabKey[] = ['ai', 'ask', 'followup', 'transcript', 'notes', 'people', 'details']
 const SIDE_TABS: TabKey[] = ['ai', 'ask', 'notes']
 
 const SOURCES_BY_MODE: Record<string, SourceName[]> = {
@@ -297,6 +299,7 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
                 {
                   ai: aiNotes,
                   ask,
+                  followup: <FollowupPanel meetingId={meeting.id} />,
                   transcript,
                   notes,
                   people: (

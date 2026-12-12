@@ -80,3 +80,21 @@ class ChunkDigest(BaseModel):
         default_factory=list[NewItem],
         description="Candidate notes from this part, each citing its segments.",
     )
+
+
+class FollowupDraft(BaseModel):
+    """A follow-up email written from a finished meeting's notes (M15).
+
+    Untrusted until ``notes.followup`` has checked the names it mentions.
+    """
+
+    subject: str = Field(description="Email subject line, at most 12 words.")
+    body: str = Field(
+        description=(
+            "The email body in plain text: a greeting, a short recap, then simple lists "
+            "with '- ' bullets. No sign-off name."
+        )
+    )
+    people: list[str] = Field(
+        description="Every person's name the body mentions, exactly as written in the body."
+    )
