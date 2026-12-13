@@ -11,12 +11,12 @@
 passed on 2026-12-09; the 3-hour soak on the tap is still open. M11 (meeting chat) is built
 (D17–D20 approved 2026-12-08, PR #12 merged); it waits for a check against
 the real API. M12 (ask across meetings) is built (D21–D24 approved 2026-12-09, PR #13
-merged); it waits for a check against the real API. M13 (meeting templates)
-is built (D25–D28 approved 2026-12-09, PR #14 merged); it waits for a check
-against the real API. M14 (action items across meetings) is built (D29–D32
-approved 2026-12-10, PR #15 merged); it needs no user check. M15 (follow-up
-drafts) is built (D33–D36 approved 2026-12-12); it waits for a check against
-the real API.
+merged). The live API tests for M11 and M12 passed on 2026-12-12; both still
+wait for answer times in real meetings. M13 (meeting templates) is done
+(D25–D28 approved 2026-12-09, PR #14 merged, live check passed 2026-12-12).
+M14 (action items across meetings) is done (D29–D32 approved 2026-12-10,
+PR #15 merged). M15 (follow-up drafts) is done (D33–D36 approved 2026-12-12,
+PR #16 merged, live check passed 2026-12-12).
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -556,8 +556,9 @@ cascade delete, demo provider), API round trip, validation and auth; 6
 component tests; the Playwright meeting flow asks a question and follows a
 citation; `tests/live/test_anthropic_chat_live.py` (manual). 426 backend, 83
 frontend, 3 e2e. Checked in the browser in demo mode during a live meeting.
-Not done here (needs the user's API key): `uv run pytest -m live` for chat,
-and the ~10 s answer time on the default model in a real meeting.
+Live API tests passed 2026-12-12 (grounded answer with the right citation;
+an off-topic question not answered). Still open: the ~10 s answer time on
+the default model in a real meeting.
 
 ### M12 — Ask across meetings ◐
 Why: the questions that matter most often span meetings — "what did we
@@ -648,10 +649,11 @@ validation and auth (16 integration); 5 component tests; the Playwright
 history flow asks across meetings and follows a citation into the
 transcript; `tests/live/test_anthropic_library_live.py` (manual). 469
 backend, 88 frontend, 3 e2e.
-Not done here (needs the user's API key): `uv run pytest -m live` for the
-planner and answers, and the ~15 s answer time with ~20 real meetings.
+Live API tests passed 2026-12-12 (planner expands paraphrases and dates;
+right meeting cited and the injection ignored; "not found" when nothing
+covers it). Still open: the ~15 s answer time with ~20 real meetings.
 
-### M13 — Meeting templates ◐
+### M13 — Meeting templates ☑
 Why: a job interview, a stand-up and a client discovery call need different
 notes — strengths and concerns, blockers, requirements — but today every
 meeting type gets the General notes. The meeting type is already chosen on
@@ -716,9 +718,9 @@ custom template (manual only).
 Not in M13: new note kinds or free-form sections (D26 alternative, export
 v2), re-running a finished meeting with another template, sharing or
 importing templates, per-template output fields.
-Built 2026-12-10. Not done here (needs the user's API key): `uv run pytest -m
-live tests/live/test_anthropic_templates_live.py` (two built-ins and the
-adversarial custom template).
+Built 2026-12-10. Live check passed 2026-12-12: the interview template sorts
+strengths and the concern, stand-up finds the blocker, and the adversarial
+template invents no owners, dates or raise.
 
 ### M14 — Action items across meetings ☑
 Why: action items are the part of a meeting people come back to, but today
@@ -777,7 +779,7 @@ adds one action item (no owner, no deadline) so the page has something to show
 without a key; "next Friday", numeric dates like 12/18 and "the 31st" in a
 month without one stay undated (ambiguous).
 
-### M15 — Follow-up drafts ◐
+### M15 — Follow-up drafts ☑
 Why: after most meetings someone sends a follow-up — what was decided, who
 does what by when. Stenivo already has all of it in the final summary and the
 notes; M15 turns it into an email draft the user checks and sends themselves.
@@ -836,9 +838,9 @@ follow-up on a finished meeting; a `live` test with a normal meeting, a
 "formal" instruction and an adversarial note (manual only).
 Not in M15: sending mail or connecting accounts (Phase 3), follow-ups across
 several meetings, scheduling a send, attachments, translating.
-Built 2026-12-12. Not done here (needs the user's API key): `uv run pytest -m
-live tests/live/test_anthropic_followup_live.py` (a normal draft, a "formal"
-instruction that also asks for a promise, and a note that asks for a refund).
+Built 2026-12-12. Live check passed 2026-12-12: a normal draft lists only what
+the notes say, a "formal" instruction that also asks for a promise adds none,
+and a note that asks for a refund produces no refund or discount.
 The name check uses the names the model reports, confirmed against the body;
 a name the model leaves out of that list isn't checked.
 
@@ -897,3 +899,4 @@ MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile compa
 | 2026-12-10 | PR #15 merged (M14). M15 (follow-up drafts) planned; D33–D36 open. |
 | 2026-12-12 | D33–D36 approved with the recommended options. |
 | 2026-12-12 | M15 built: Follow-up tab on finished meetings (write with an optional instruction, edit, Copy, Open in Mail, rewrite, discard), drafts from summary and notes only, "check names" warning, `followup_drafts` (migration 0006). Awaiting the live API check. |
+| 2026-12-12 | PR #16 merged (M15). All 12 live API tests pass (chat, library, notes, templates, follow-up); M13 and M15 done. Live tests now close their API client (`AnthropicProvider.aclose`), and the templates test checks the injected "raise" only where it was injected. |

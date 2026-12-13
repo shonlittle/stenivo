@@ -14,6 +14,7 @@ import os
 from datetime import UTC, date, datetime
 
 import pytest
+from pydantic import BaseModel
 
 from stenivo.chat.library import check_library_answer
 from stenivo.chat.library_prompts import (
@@ -26,6 +27,7 @@ from stenivo.chat.retrieval import PackedMeeting, parse_day
 from stenivo.chat.schemas import LibraryAnswer, SearchPlan
 from stenivo.domain.library_chat import ThreadFilters
 from stenivo.llm.anthropic_provider import AnthropicProvider
+from stenivo.llm.base import LLMResult
 from stenivo.notes.validate import SegmentRef
 from stenivo.storage.fts import to_fts_any
 from stenivo.storage.library_chat import MeetingInfo
@@ -76,15 +78,27 @@ MEETINGS = [
 ]
 
 
-def provider() -> AnthropicProvider:
+async def parse[T: BaseModel](
+    *, model: str, system: str, user: str, output_type: type[T], max_tokens: int
+) -> LLMResult[T]:
     key = os.environ.get("ANTHROPIC_API_KEY")
     if not key:
         pytest.skip("ANTHROPIC_API_KEY is not set")
-    return AnthropicProvider(lambda: key)
+    provider = AnthropicProvider(lambda: key)
+    try:
+        return await provider.parse(
+            model=model,
+            system=system,
+            user=user,
+            output_type=output_type,
+            max_tokens=max_tokens,
+        )
+    finally:
+        await provider.aclose()
 
 
 async def plan(question: str) -> SearchPlan:
-    result = await provider().parse(
+    result = await parse(
         model=os.environ.get("STENIVO_INCREMENTAL_MODEL", "claude-opus-5-5"),
         system=PLAN_SYSTEM_PROMPT,
         user=plan_user_message(today=TODAY, filters=ThreadFilters(), history=[], question=question),
@@ -96,7 +110,7 @@ async def plan(question: str) -> SearchPlan:
 
 
 async def answer(question: str) -> LibraryAnswer:
-    result = await provider().parse(
+    result = await parse(
         model=os.environ.get("STENIVO_FINAL_MODEL", "claude-opus-5-5"),
         system=ANSWER_SYSTEM_PROMPT,
         user=answer_user_message(meetings=MEETINGS, history=[], question=question),

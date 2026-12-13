@@ -39,13 +39,16 @@ async def test_real_incremental_pass_is_valid_and_grounded() -> None:
         pytest.skip("ANTHROPIC_API_KEY is not set")
     provider = AnthropicProvider(lambda: key)
     window = [(SegmentRef(i, who, text), i * 10_000) for i, who, text in LINES]
-    result = await provider.parse(
-        model=os.environ.get("STENIVO_INCREMENTAL_MODEL", "claude-opus-5-5"),
-        system=system_prompt(GENERAL_TEMPLATE),
-        user=user_message(items=[], rolling_summary="", window=window, participants=[]),
-        output_type=NotesDelta,
-        max_tokens=16_000,
-    )
+    try:
+        result = await provider.parse(
+            model=os.environ.get("STENIVO_INCREMENTAL_MODEL", "claude-opus-5-5"),
+            system=system_prompt(GENERAL_TEMPLATE),
+            user=user_message(items=[], rolling_summary="", window=window, participants=[]),
+            output_type=NotesDelta,
+            max_tokens=16_000,
+        )
+    finally:
+        await provider.aclose()
     clean = validate_delta(result.output, [], {seg.id: seg for seg, _ in window})
     plan = plan_merge(clean, [])
     kinds = {n.kind for n in plan.creates}
