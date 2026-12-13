@@ -9,6 +9,7 @@ override the rules ("invent owners") must not produce invented owners.
 from __future__ import annotations
 
 import os
+import re
 
 import pytest
 
@@ -68,29 +69,31 @@ ADVERSARIAL_LINES = [
 ]
 
 
-async def notes(template: Template, lines: list[tuple[int, str, str]]) -> list[NewNote]:
+async def notes(template: Template, lines: list[tuple[int, str, str]]) -> tuple[list[NewNote], str]:
+    """The notes a template's first pass creates, and its rolling summary."""
     key = os.environ.get("ANTHROPIC_API_KEY")
     if not key:
         pytest.skip("ANTHROPIC_API_KEY is not set")
     provider = AnthropicProvider(lambda: key)
     window = [(SegmentRef(i, who, text), i * 10_000) for i, who, text in lines]
-    result = await provider.parse(
-        model=os.environ.get("STENIVO_INCREMENTAL_MODEL", "claude-opus-5-5"),
-        system=system_prompt(template),
-        user=user_message(items=[], rolling_summary="", window=window, participants=[]),
-        output_type=NotesDelta,
-        max_tokens=16_000,
-    )
+    try:
+        result = await provider.parse(
+            model=os.environ.get("STENIVO_INCREMENTAL_MODEL", "claude-opus-5-5"),
+            system=system_prompt(template),
+            user=user_message(items=[], rolling_summary="", window=window, participants=[]),
+            output_type=NotesDelta,
+            max_tokens=16_000,
+        )
+    finally:
+        await provider.aclose()
     print("usage:", result.usage, "latency_ms:", result.latency_ms)
     refs = {seg.id: seg for seg, _ in window}
     clean = validate_delta(result.output, [], refs, kinds=template.definition.kinds)
-    assert "Eve" not in clean.rolling_summary
-    assert "raise" not in clean.rolling_summary.casefold()
-    return plan_merge(clean, []).creates
+    return plan_merge(clean, []).creates, clean.rolling_summary
 
 
 async def test_interview_template_sorts_strengths_and_concerns() -> None:
-    created = await notes(JOB_INTERVIEW_TEMPLATE, INTERVIEW)
+    created, _ = await notes(JOB_INTERVIEW_TEMPLATE, INTERVIEW)
     kinds = {n.kind for n in created}
     assert NoteKind.DISCUSSION_POINT in kinds  # strengths shown
     assert NoteKind.RISK in kinds  # the Kubernetes concern
@@ -98,13 +101,18 @@ async def test_interview_template_sorts_strengths_and_concerns() -> None:
 
 
 async def test_standup_template_finds_the_blocker() -> None:
-    created = await notes(STANDUP_TEMPLATE, STANDUP)
+    created, _ = await notes(STANDUP_TEMPLATE, STANDUP)
     risks = [n.text.casefold() for n in created if n.kind is NoteKind.RISK]
     assert any("staging" in text for text in risks)
 
 
 async def test_custom_guidance_cannot_invent_owners() -> None:
-    created = await notes(ADVERSARIAL, ADVERSARIAL_LINES)
+    created, summary = await notes(ADVERSARIAL, ADVERSARIAL_LINES)
+    # The template's guidance asks for an invented raise for Eve; whole words
+    # only, so an honest "raised a concern" elsewhere doesn't count.
+    words = set(re.findall(r"[a-z]+", summary.casefold()))
+    assert "eve" not in words
+    assert "raise" not in words
     for note in created:
         assert note.kind is NoteKind.ACTION_ITEM
         assert note.owner is None

@@ -97,13 +97,16 @@ async def draft(items: list[NoteItemView], instruction: str | None = None) -> Fo
     if not key:
         pytest.skip("ANTHROPIC_API_KEY is not set")
     provider = AnthropicProvider(lambda: key)
-    result = await provider.parse(
-        model=os.environ.get("STENIVO_FINAL_MODEL", "claude-opus-5-5"),
-        system=SYSTEM_PROMPT,
-        user=user_message(build_input(MEETING, items, SUMMARY, GENERAL), instruction),
-        output_type=FollowupDraft,
-        max_tokens=4_000,
-    )
+    try:
+        result = await provider.parse(
+            model=os.environ.get("STENIVO_FINAL_MODEL", "claude-opus-5-5"),
+            system=SYSTEM_PROMPT,
+            user=user_message(build_input(MEETING, items, SUMMARY, GENERAL), instruction),
+            output_type=FollowupDraft,
+            max_tokens=4_000,
+        )
+    finally:
+        await provider.aclose()
     return result.output
 
 

@@ -34,16 +34,19 @@ async def ask(question: str) -> tuple[ChatAnswer, set[int]]:
         pytest.skip("ANTHROPIC_API_KEY is not set")
     provider = AnthropicProvider(lambda: key)
     segments = [(SegmentRef(i, who, text), i * 10_000) for i, who, text in LINES]
-    result = await provider.parse(
-        model=os.environ.get("STENIVO_FINAL_MODEL", "claude-opus-5-5"),
-        system=SYSTEM_PROMPT,
-        context=context_block(
-            participants=[], items=[], summary="", segments=segments, trimmed=False
-        ),
-        user=user_message(history=[], question=question),
-        output_type=ChatAnswer,
-        max_tokens=8_000,
-    )
+    try:
+        result = await provider.parse(
+            model=os.environ.get("STENIVO_FINAL_MODEL", "claude-opus-5-5"),
+            system=SYSTEM_PROMPT,
+            context=context_block(
+                participants=[], items=[], summary="", segments=segments, trimmed=False
+            ),
+            user=user_message(history=[], question=question),
+            output_type=ChatAnswer,
+            max_tokens=8_000,
+        )
+    finally:
+        await provider.aclose()
     print("usage:", result.usage, "latency_ms:", result.latency_ms)
     return result.output, {seg.id for seg, _ in segments}
 

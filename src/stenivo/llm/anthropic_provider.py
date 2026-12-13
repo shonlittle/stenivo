@@ -50,6 +50,17 @@ class AnthropicProvider:
             self._client_key = key
         return self._client
 
+    async def aclose(self) -> None:
+        """Close the HTTP client; a later call opens a new one.
+
+        Callers whose event loop ends before the provider is collected (tests,
+        scripts) must call this, or the open connections are closed on a dead
+        loop and warn.
+        """
+        client, self._client, self._client_key = self._client, None, None
+        if client is not None:
+            await client.close()
+
     async def parse[T: BaseModel](
         self,
         *,

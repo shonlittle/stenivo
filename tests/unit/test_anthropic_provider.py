@@ -116,6 +116,33 @@ async def test_missing_key_is_not_configured() -> None:
         await call(AnthropicProvider(lambda: None))
 
 
+async def test_aclose_closes_the_client_and_a_later_call_opens_a_new_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clients: list[SimpleNamespace] = []
+
+    def make(**_kw: Any) -> SimpleNamespace:
+        ok = response(parsed=NotesDelta(rolling_summary="ok"))
+        client = SimpleNamespace(messages=FakeMessages(ok), closed=False)
+
+        async def close() -> None:
+            client.closed = True
+
+        client.close = close
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(anthropic_provider.anthropic, "AsyncAnthropic", make)
+    provider = AnthropicProvider(lambda: "sk-test-key")
+    await provider.aclose()  # nothing open yet: no-op
+    await call(provider)
+    await provider.aclose()
+    assert clients[0].closed
+    await call(provider)
+    assert len(clients) == 2
+    assert not clients[1].closed
+
+
 def _status_error(cls: type[anthropic.APIStatusError], code: int) -> anthropic.APIStatusError:
     request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
     return cls("boom", response=httpx2.Response(code, request=request), body=None)
