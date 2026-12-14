@@ -115,10 +115,11 @@ _NOT_WORD = re.compile(r"[^\w]+", re.UNICODE)
 def repeat_key(owner: str | None, text: str) -> tuple[str, str]:
     """Two items are repeats when owner and text match ignoring case,
     accents, punctuation and spacing (D31: exact repeats only, no AI)."""
-    return _normal(owner or ""), _normal(text)
+    return normalise(owner or ""), normalise(text)
 
 
-def _normal(value: str) -> str:
+def normalise(value: str) -> str:
+    """Lower case, accents and punctuation removed, single spaces."""
     decomposed = unicodedata.normalize("NFKD", value)
     folded = "".join(c for c in decomposed if not unicodedata.combining(c))
     return " ".join(_NOT_WORD.sub(" ", folded.casefold()).split())

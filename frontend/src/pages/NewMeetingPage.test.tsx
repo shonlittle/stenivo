@@ -15,6 +15,7 @@ function renderPage() {
         <Routes>
           <Route path="/meetings/new" element={<NewMeetingPage />} />
           <Route path="/meetings/:id/live" element={<p>live page</p>} />
+          <Route path="/meetings/:id" element={<p>draft page</p>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -63,6 +64,31 @@ describe('NewMeetingPage', () => {
     })
     const start = calls.find((c) => c.url.endsWith('/session/start'))
     expect(start?.body).toEqual({ mic_device: 'Built-in Mic', system_device: 'BlackHole 2ch' })
+  })
+
+  it('saves a meeting for later without recording or asking for consent', async () => {
+    const { calls } = mockApi({
+      'GET /info': APP_INFO,
+      'GET /devices': DEVICES,
+      'GET /transcription': READY,
+      'POST /meetings': { id: 'm1' },
+    })
+    renderPage()
+    await screen.findByDisplayValue('Built-in Mic (default)')
+    await userEvent.type(screen.getByLabelText('Title'), 'Dana catch-up')
+    await userEvent.type(screen.getByLabelText('Participants'), 'Dana Reyes')
+    await userEvent.click(screen.getByRole('button', { name: 'Save for later' }))
+
+    expect(await screen.findByText('draft page')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(calls.some((c) => c.url.endsWith('/session/start'))).toBe(false)
+    const create = calls.find((c) => c.method === 'POST' && c.url === '/api/meetings')
+    expect(create?.body).toEqual({
+      title: 'Dana catch-up',
+      meeting_type: 'general',
+      mode: 'virtual',
+      participants: [{ display_name: 'Dana Reyes' }],
+    })
   })
 
   it('records call audio from This Mac when BlackHole is not needed', async () => {

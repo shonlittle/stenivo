@@ -21,6 +21,7 @@ import logging
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 
 from stenivo.chat.service import ChatError
 from stenivo.domain.due_dates import meeting_day
@@ -141,35 +142,44 @@ def build_input(
     """What the draft is written from (D34): no transcript, no deleted notes."""
     order = [s.kind for s in template.definition.sections]
     order += [k for k in KIND_ORDER if k not in order]
-    notes: list[dict[str, str]] = []
-    for kind in order:
-        for item in items:
-            if item.deleted or item.kind is not kind:
-                continue
-            row = {"id": f"n{item.id}", "kind": kind.value}
-            if section := template.definition.title_for(kind):
-                row["section"] = section
-            row["text"] = item.text
-            if item.owner:
-                row["owner"] = item.owner
-            if item.due_date:
-                row["due"] = f"{item.due_date.isoformat()} ({_DAYS[item.due_date.weekday()]})"
-            if item.due_text:
-                row["due_said"] = item.due_text
-            if item.status:
-                row["status"] = item.status.value
-            if item.resolution:
-                row["answer"] = item.resolution
-            notes.append(row)
-    when = meeting.started_at or meeting.created_at
-    day = meeting_day(when)
+    notes = [
+        note_row(item, template.definition.title_for(kind))
+        for kind in order
+        for item in items
+        if not item.deleted and item.kind is kind
+    ]
     return FollowupInput(
         title=meeting.title,
-        day=f"{_DAYS[day.weekday()]} {day.day} {_MONTHS[day.month - 1]} {day.year}",
+        day=long_day(meeting.started_at or meeting.created_at),
         participants=[p.display_name for p in meeting.participants],
         summary=summary,
         notes=notes,
     )
+
+
+def note_row(item: NoteItemView, section: str | None = None) -> dict[str, str]:
+    """A note as the model sees it: id, kind, text and the fields it has."""
+    row = {"id": f"n{item.id}", "kind": item.kind.value}
+    if section:
+        row["section"] = section
+    row["text"] = item.text
+    if item.owner:
+        row["owner"] = item.owner
+    if item.due_date:
+        row["due"] = f"{item.due_date.isoformat()} ({_DAYS[item.due_date.weekday()]})"
+    if item.due_text:
+        row["due_said"] = item.due_text
+    if item.status:
+        row["status"] = item.status.value
+    if item.resolution:
+        row["answer"] = item.resolution
+    return row
+
+
+def long_day(when: datetime) -> str:
+    """ "Wednesday 9 December 2026": the meeting's local day, in English."""
+    day = meeting_day(when)
+    return f"{_DAYS[day.weekday()]} {day.day} {_MONTHS[day.month - 1]} {day.year}"
 
 
 def user_message(data: FollowupInput, instruction: str | None) -> str:

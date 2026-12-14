@@ -13,6 +13,7 @@ import { FollowupPanel } from '../components/FollowupPanel'
 import { LevelMeter } from '../components/LevelMeter'
 import { ManualNotes } from '../components/ManualNotes'
 import { PeoplePanel } from '../components/PeoplePanel'
+import { PrepPanel } from '../components/PrepPanel'
 import { RecordingBadge, SessionControls } from '../components/SessionControls'
 import { TranscriptView } from '../components/TranscriptView'
 import { useLiveMeeting } from '../hooks/useLiveMeeting'
@@ -39,13 +40,14 @@ import {
   type SourceName,
 } from '../lib/types'
 
-type TabKey = 'transcript' | 'ai' | 'ask' | 'followup' | 'notes' | 'people' | 'details'
+type TabKey = 'transcript' | 'ai' | 'ask' | 'followup' | 'prep' | 'notes' | 'people' | 'details'
 
 const TAB_LABELS: Record<TabKey, string> = {
   transcript: 'Transcript',
   ai: 'AI notes',
   ask: 'Ask',
   followup: 'Follow-up',
+  prep: 'Prep',
   notes: 'My notes',
   people: 'People',
   details: 'Details',
@@ -53,8 +55,19 @@ const TAB_LABELS: Record<TabKey, string> = {
 
 /** After recording ends the page becomes a tabbed review of the meeting. */
 const REVIEW = new Set<MeetingStatus>(['finalizing', 'completed', 'needs_attention'])
-const REVIEW_TABS: TabKey[] = ['ai', 'ask', 'followup', 'transcript', 'notes', 'people', 'details']
-const SIDE_TABS: TabKey[] = ['ai', 'ask', 'notes']
+const REVIEW_TABS: TabKey[] = [
+  'ai',
+  'ask',
+  'followup',
+  'prep',
+  'transcript',
+  'notes',
+  'people',
+  'details',
+]
+const SIDE_TABS: TabKey[] = ['ai', 'ask', 'prep', 'notes']
+/** A meeting saved for later (M16): get ready, fix the details, then Start. */
+const DRAFT_TABS: TabKey[] = ['prep', 'people', 'details']
 
 const SOURCES_BY_MODE: Record<string, SourceName[]> = {
   virtual: ['mic', 'system'],
@@ -88,7 +101,9 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
     (location.state as { error?: string } | null)?.error ?? null,
   )
   const [consentOpen, setConsentOpen] = useState(false)
-  const [tab, setTab] = useState<TabKey>(REVIEW.has(meeting.status) ? 'ai' : 'transcript')
+  const [tab, setTab] = useState<TabKey>(
+    REVIEW.has(meeting.status) ? 'ai' : meeting.status === 'draft' ? 'prep' : 'transcript',
+  )
   const narrow = useMediaQuery('(max-width: 720px)')
   const [highlight, setHighlight] = useState<{ id: number } | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -102,6 +117,7 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
   const status = snapshot?.status ?? meeting.status
   const recording = status === 'recording'
   const review = REVIEW.has(status)
+  const draft = status === 'draft'
   const now = useNow(recording && Boolean(snapshot?.live))
 
   const run = async (action: SessionAction) => {
@@ -213,8 +229,22 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
     />
   )
 
+  const prep = <PrepPanel meetingId={meeting.id} />
+  // Who the meeting is with decides which earlier meetings the Prep tab uses.
+  const people = (
+    <PeoplePanel
+      meeting={meeting}
+      onChanged={() => {
+        void reloadTranscript()
+        void client.invalidateQueries({ queryKey: ['prep', meeting.id] })
+      }}
+    />
+  )
+  const details = <Details meeting={meeting} status={status} />
+
   const sideTab: TabKey = SIDE_TABS.includes(tab) ? tab : 'ai'
-  const sidePanel = (key: TabKey) => (key === 'ask' ? ask : key === 'notes' ? notes : aiNotes)
+  const sidePanel = (key: TabKey) =>
+    key === 'ask' ? ask : key === 'notes' ? notes : key === 'prep' ? prep : aiNotes
 
   return (
     <div className="-m-6 flex h-[calc(100%+3rem)] flex-col">
@@ -231,7 +261,7 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
         </div>
         <div className="ml-auto flex items-center gap-2">
           {status !== 'draft' && <ExportMenu meetingId={meeting.id} />}
-          {review && (
+          {(review || draft) && (
             <button
               type="button"
               aria-label="Delete meeting"
@@ -300,14 +330,20 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
                   ai: aiNotes,
                   ask,
                   followup: <FollowupPanel meetingId={meeting.id} />,
+                  prep,
                   transcript,
                   notes,
-                  people: (
-                    <PeoplePanel meeting={meeting} onChanged={() => void reloadTranscript()} />
-                  ),
-                  details: <Details meeting={meeting} status={status} />,
+                  people,
+                  details,
                 }[tab]
               }
+            </div>
+          </div>
+        ) : draft ? (
+          <div className="flex h-full flex-col">
+            <Tabs id="draft" tabs={DRAFT_TABS} tab={tab} onChange={setTab} />
+            <div {...panelProps('draft', tab)} className="mx-auto min-h-0 w-full max-w-4xl flex-1">
+              {tab === 'people' ? people : tab === 'details' ? details : prep}
             </div>
           </div>
         ) : narrow ? (
@@ -472,6 +508,7 @@ function Banner({
 }
 
 function EditableTitle({ meetingId, initial }: { meetingId: string; initial: string }) {
+  const client = useQueryClient()
   const [title, setTitle] = useState(initial)
   const [saved, setSaved] = useState(initial)
   const commit = () => {
@@ -481,7 +518,11 @@ function EditableTitle({ meetingId, initial }: { meetingId: string; initial: str
       return
     }
     if (next !== saved) {
-      void renameMeeting(meetingId, next).then(() => setSaved(next))
+      void renameMeeting(meetingId, next).then(() => {
+        setSaved(next)
+        // The title decides which meetings count as the same series (M16).
+        void client.invalidateQueries({ queryKey: ['prep', meetingId] })
+      })
     }
   }
   return (

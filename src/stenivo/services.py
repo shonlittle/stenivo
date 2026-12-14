@@ -15,6 +15,7 @@ from stenivo.llm.base import LLMProvider
 from stenivo.llm.fake import DemoLLMProvider
 from stenivo.notes.finalize import Finalizer
 from stenivo.notes.followup import FollowupService
+from stenivo.notes.prep import PrepService
 from stenivo.notes.service import NotesService
 from stenivo.secrets import Credentials, KeychainSecretStore, MemorySecretStore, SecretStore
 from stenivo.session.controller import SessionController, SourceFactory
@@ -27,6 +28,7 @@ from stenivo.storage.followup import FollowupRepository
 from stenivo.storage.library_chat import LibrarySearch, ThreadRepository
 from stenivo.storage.meetings import MeetingRepository
 from stenivo.storage.notes import LlmCallRepository, NotesRepository
+from stenivo.storage.prep import PrepRepository
 from stenivo.storage.retention import RetentionService
 from stenivo.storage.sessions import SessionStore
 from stenivo.storage.settings_store import SettingsStore
@@ -73,6 +75,7 @@ class Services:
     finalizer: Finalizer
     chat: ChatService
     followup: FollowupService
+    prep: PrepService
     library_chat: LibraryChatService
     sessions: SessionController
     recovered: tuple[str, ...]  # meetings found interrupted at startup
@@ -150,6 +153,14 @@ class Services:
             settings=settings,
             provider_factory=provider_factory,
         )
+        prep = PrepService(
+            repo=PrepRepository(db),
+            meetings=meetings,
+            notes=notes_repo,
+            ledger=ledger,
+            settings=settings,
+            provider_factory=provider_factory,
+        )
         library_chat = LibraryChatService(
             threads=ThreadRepository(db),
             search=LibrarySearch(db),
@@ -195,6 +206,7 @@ class Services:
             finalizer=finalizer,
             chat=chat,
             followup=followup,
+            prep=prep,
             library_chat=library_chat,
             sessions=sessions,
             recovered=tuple(recovered),

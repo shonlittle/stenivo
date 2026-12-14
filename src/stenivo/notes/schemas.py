@@ -98,3 +98,27 @@ class FollowupDraft(BaseModel):
     people: list[str] = Field(
         description="Every person's name the body mentions, exactly as written in the body."
     )
+
+
+class PrepPoint(BaseModel):
+    """One thing to pick up from earlier meetings (M16)."""
+
+    text: str = Field(description="One short sentence: what to pick up, as the notes have it.")
+    meetings: list[str] = Field(
+        description='The refs of the earlier meetings this comes from, e.g. ["m1"].'
+    )
+    notes: list[str] = Field(
+        description='The ids of the notes this comes from, e.g. ["n12"]; empty if only a summary.'
+    )
+
+
+class PrepBriefDraft(BaseModel):
+    """A prep brief from earlier meetings' summaries and notes (M16).
+
+    Untrusted until ``notes.prep`` has checked every cited meeting and note.
+    """
+
+    points: list[PrepPoint] = Field(description="3 to 6 points, most important first.")
+    agenda: list[str] = Field(
+        description="An optional short agenda for the next meeting, one item per entry."
+    )

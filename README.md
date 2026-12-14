@@ -40,6 +40,13 @@ the conversation. No bot joins your call.
   (decisions, action items with owners and dates) from its summary and notes.
   Add an instruction like "for the client, more formal", edit it, then copy
   it or open it in your mail app. Stenivo never sends anything itself.
+- **Prep briefs**: *Save for later* on New meeting keeps a meeting ready
+  without recording. Its *Prep* tab gathers what is still open from earlier
+  meetings with the same people or in the same series ("Weekly sync #12" and
+  "#13"): open action items (overdue first), decisions and open questions,
+  plus an AI-written "pick up from last time" with a suggested agenda, each
+  point linked to the meetings it comes from. Leave out a meeting that isn't
+  relevant; press *Start recording* when the meeting begins.
 - Your own notes alongside the AI notes, never overwritten.
 - **Ask** a meeting, live or afterwards ("What did we decide about pricing?"):
   answers come only from its transcript and link to the lines they rest on;

@@ -283,6 +283,25 @@ class FollowupDraft(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
 
+class PrepBrief(Base):
+    """A meeting's prep brief and the related meetings the user left out (M16, D40).
+
+    The row can exist before a brief is written, to hold the exclusions.
+    """
+
+    __tablename__ = "prep_briefs"
+
+    meeting_id: Mapped[str] = mapped_column(_meeting_fk(), primary_key=True)
+    excluded_ids_json: Mapped[list[str]] = mapped_column(JSON, default=list)
+    points_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+    agenda_json: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    removed: Mapped[int] = mapped_column(Integer, default=0)
+    related_ids_json: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    prompt_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
 class ChatThread(Base):
     """A conversation across meetings (M12, D23). Titles and filters only; no content."""
 
