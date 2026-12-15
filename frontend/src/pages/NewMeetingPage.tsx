@@ -60,23 +60,39 @@ export function NewMeetingPage() {
   const needsMic = mode !== 'system_only'
   const needsSystem = mode !== 'in_person'
 
+  const create = () =>
+    createMeeting({
+      title: title.trim() || undefined,
+      meeting_type: meetingType,
+      mode,
+      // Unchanged: the server picks the type's template (same rule as shown here).
+      ...(templateChoice ? { template_id: templateChoice } : {}),
+      participants: participants
+        .split(',')
+        .map((p) => p.trim())
+        .filter(Boolean)
+        .map((display_name) => ({ display_name })),
+    })
+
+  /** M16: keep the meeting as a draft (nothing recorded) and open it to prepare. */
+  const saveForLater = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      const meeting = await create()
+      void navigate(`/meetings/${meeting.id}`)
+    } catch (e) {
+      setError((e as Error).message)
+      setBusy(false)
+    }
+  }
+
   const begin = async () => {
     setConsentOpen(false)
     setBusy(true)
     setError(null)
     try {
-      const meeting = await createMeeting({
-        title: title.trim() || undefined,
-        meeting_type: meetingType,
-        mode,
-        // Unchanged: the server picks the type's template (same rule as shown here).
-        ...(templateChoice ? { template_id: templateChoice } : {}),
-        participants: participants
-          .split(',')
-          .map((p) => p.trim())
-          .filter(Boolean)
-          .map((display_name) => ({ display_name })),
-      })
+      const meeting = await create()
       try {
         await sessionAction(meeting.id, 'start', {
           mic_device: needsMic && mic ? mic : undefined,
@@ -294,14 +310,27 @@ export function NewMeetingPage() {
           </p>
         )}
 
-        <button
-          type="submit"
-          disabled={busy}
-          className="inline-flex items-center gap-2 rounded-md bg-recording px-4 py-2 text-sm font-semibold text-on-recording disabled:opacity-50"
-        >
-          <span aria-hidden className="size-2 rounded-full bg-on-recording" />
-          {busy ? 'Starting…' : 'Start recording'}
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="submit"
+            disabled={busy}
+            className="inline-flex items-center gap-2 rounded-md bg-recording px-4 py-2 text-sm font-semibold text-on-recording disabled:opacity-50"
+          >
+            <span aria-hidden className="size-2 rounded-full bg-on-recording" />
+            {busy ? 'Starting…' : 'Start recording'}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void saveForLater()}
+            className="rounded-md border border-border px-4 py-2 text-sm font-medium hover:bg-accent-soft disabled:opacity-50"
+          >
+            Save for later
+          </button>
+          <span className="text-xs text-muted">
+            Saves it without recording, with a brief from earlier meetings.
+          </span>
+        </div>
       </form>
 
       <ConsentDialog

@@ -474,3 +474,62 @@ export interface FollowupState {
   /** Participants' email addresses. */
   recipients: string[]
 }
+
+export interface RelatedMeeting {
+  id: string
+  title: string
+  when: string
+  /** "with Dana Reyes", "same series". */
+  reasons: string[]
+  /** Left out of the brief by the user. */
+  excluded: boolean
+}
+
+export interface PrepActionItem {
+  note_id: number
+  meeting_id: string
+  meeting_title: string
+  text: string
+  owner: string | null
+  due_date: string | null
+  due_text: string | null
+  due_group: DueGroup
+}
+
+export interface PrepNote {
+  note_id: number
+  meeting_id: string
+  meeting_title: string
+  text: string
+}
+
+export interface PrepPoint {
+  text: string
+  meeting_ids: string[]
+  note_ids: number[]
+}
+
+export interface PrepBrief {
+  points: PrepPoint[]
+  agenda: string[]
+  /** Points dropped because they cited something that wasn't in the input. */
+  removed: number
+  related_ids: string[]
+  model: string | null
+  created_at: string
+}
+
+export interface PrepState {
+  meeting_id: string
+  related: RelatedMeeting[]
+  /** Open, from the included meetings, overdue first. */
+  action_items: PrepActionItem[]
+  decisions: PrepNote[]
+  open_questions: PrepNote[]
+  brief: PrepBrief | null
+  /** The related meetings changed since the brief was written. */
+  stale: boolean
+  busy: boolean
+  ready: boolean
+  reason: string | null
+}

@@ -299,3 +299,62 @@ test('a finished meeting gets a follow-up draft to copy or open in Mail', async 
   await page.getByRole('tab', { name: 'Follow-up' }).click()
   await expect(page.getByLabel('Subject')).toHaveValue('Thanks for today')
 })
+
+test('a meeting saved for later gets a prep brief from the last one, then starts', async ({
+  page,
+}) => {
+  // An earlier meeting with Robin, finished, with the demo notes.
+  await page.goto('/meetings/new')
+  await page.getByLabel('Title').fill('E2E prep earlier')
+  await page.getByLabel('Participants').fill('Robin Prep')
+  await page.getByRole('button', { name: 'Start recording' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Before you record' })
+  await dialog.getByLabel(/participants know/i).check()
+  await dialog.getByRole('button', { name: 'Start recording' }).click()
+  await expect(page).toHaveURL(/\/meetings\/[\w-]+\/live$/)
+  await expect(
+    page.getByLabel('Transcript').getByText('Others', { exact: true }).first(),
+  ).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('button', { name: 'Stop' }).click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('tab', { name: 'AI notes' }).click()
+  await expect(page.getByRole('region', { name: 'Summary' })).toContainText('Demo summary', {
+    timeout: 15_000,
+  })
+
+  // The next meeting with Robin, saved for later: nothing is recorded.
+  await page.goto('/meetings/new')
+  await page.getByLabel('Title').fill('E2E prep next')
+  await page.getByLabel('Participants').fill('Robin Prep')
+  await page.getByRole('button', { name: 'Save for later' }).click()
+  await expect(page).toHaveURL(/\/meetings\/[\w-]+$/)
+  await expect(page.getByRole('tab', { name: 'Prep', selected: true })).toBeVisible()
+
+  const related = page.getByRole('region', { name: 'Earlier meetings' })
+  await expect(related.getByRole('link', { name: 'E2E prep earlier' })).toBeVisible()
+  await expect(related).toContainText('with Robin Prep')
+  await expect(page.getByRole('region', { name: 'Open action items' })).toContainText(
+    'Demo action item: share these notes with the team.',
+  )
+
+  await page.getByRole('button', { name: 'Write brief' }).click()
+  await expect(page.getByRole('list', { name: 'Brief' })).toContainText(
+    'Check on: Demo action item: share these notes with the team.',
+  )
+  await expect(page.getByRole('list', { name: 'Suggested agenda' })).toContainText(
+    'Open action items',
+  )
+
+  // The brief is kept; Start records the saved meeting.
+  await page.reload()
+  await expect(page.getByRole('list', { name: 'Brief' })).toBeVisible()
+  await page.getByRole('button', { name: 'Start recording' }).click()
+  const consent = page.getByRole('dialog', { name: 'Before you record' })
+  await consent.getByLabel(/participants know/i).check()
+  await consent.getByRole('button', { name: 'Start recording' }).click()
+  await expect(page.getByText('REC', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('tab', { name: 'Prep' }).click()
+  await expect(page.getByRole('list', { name: 'Brief' })).toBeVisible()
+  await page.getByRole('button', { name: 'Stop' }).click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 })
+})

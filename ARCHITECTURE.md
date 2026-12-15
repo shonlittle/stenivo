@@ -118,6 +118,7 @@ src/stenivo/
     service.py            # NotesService: per-meeting runner, passes, ledger, events
     finalize.py           # Finalizer: post-meeting consolidation & summary (map-reduce when long)
     followup.py           # M15: follow-up email drafts from summary + notes
+    prep.py               # M16: prep briefs from related meetings' summaries + notes
   chat/                   # meeting chat (M11): ask one meeting; ask across meetings (M12)
     schemas.py            # ChatAnswer; SearchPlan and LibraryAnswer (M12)
     prompts.py            # stable system prompt, cached meeting context, history + question
@@ -479,6 +480,35 @@ the UI offers *Copy* and a `mailto:` link to participants with an email
 address (only *Copy* when the link would be too long). Failures save nothing
 and use the chat error messages.
 
+### Prep briefs (M16, D37–D40)
+
+`notes.prep.PrepService` prepares any meeting, usually a draft saved for later
+on New meeting (D40). Related meetings are found without AI by
+`domain.prep.related` (D38): finished meetings (completed or needs attention)
+before this one — before now for a draft, before its start otherwise — within
+90 days, newest first, at most five, that share a participant (the same email
+when both have one, else the same full name ignoring case, accents and
+punctuation; "Me" and first names alone never match) or the same series (the
+title without numbers, dates and times; a default "Meeting Dec 3, …" title is
+no series). Each carries its reasons ("with Dana Reyes", "same series"); the
+user can leave one out.
+
+The lists are read on every request from the included meetings' notes (D39):
+open action items with M14's due groups (overdue first, exact repeats once),
+decisions, and unanswered open questions, so marking an item done elsewhere
+removes it here. The brief is one structured call (`final_model`,
+`purpose=prep`, `prep-v1`) returning `PrepBriefDraft` (points citing meeting
+refs and note ids, and an optional agenda). Its input is the upcoming meeting's
+title, type and participant names, and for each earlier meeting its ref, title,
+local date, why it is related, final summary and non-deleted notes, all in an
+escaped `<earlier_meetings>` block; no transcripts. The system prompt forbids
+new facts, owners, dates and decisions and treats the data as untrusted. A
+point that cites a meeting or a note not in the input is dropped and counted
+(`removed`). One row per meeting (`prep_briefs`) holds the user's exclusions and
+the brief, with the meetings it was written from; when those differ from the
+current set the brief is marked stale. It is deleted with the meeting, never
+logged and not exported. Failures save nothing.
+
 ## 8. Session lifecycle
 
 ```
@@ -546,6 +576,9 @@ chat_messages(id, meeting_id FK, role ENUM(user, assistant), text, evidence_json
 chat_threads(id, title, filters_json, created_at, updated_at)   -- asking across meetings (D23)
 followup_drafts(meeting_id PK/FK, subject, body, instruction NULL, edited bool,
          unknown_names_json, model, prompt_version, created_at, updated_at)   -- M15, one per meeting
+prep_briefs(meeting_id PK/FK, excluded_ids_json, points_json NULL, agenda_json NULL,
+         removed, related_ids_json NULL, model NULL, prompt_version NULL,
+         created_at NULL)   -- M16; exclusions can exist before a brief
 chat_thread_messages(id, thread_id FK, role, text, evidence_json, not_found, partial,
          model, created_at)   -- citations are segment ids, no FK (dropped when read once gone)
 meeting_fts      -- FTS5 over title, participants, summary, notes, manual notes;
@@ -597,6 +630,8 @@ REST (`/api`, JSON, Pydantic models, token header):
 | POST/PATCH/DELETE | `/meetings/{id}/notes`, `/notes/{note_id}` | user add/edit (locks) / delete (tombstone) |
 | PUT | `/meetings/{id}/manual-notes` | user notes (debounced autosave) |
 | POST | `/meetings/{id}/notes/refresh` | on-demand incremental pass (202; coalesces) |
+| GET/POST/DELETE | `/meetings/{id}/prep` | related meetings (with reasons, left out or not), open action items, decisions, open questions, brief, stale and busy flags, readiness / write (409 nothing related, all left out, busy, no key) / discard the brief (exclusions stay) |
+| PATCH | `/meetings/{id}/prep/related` | leave a related meeting out of the brief, or bring it back (`meeting_id`, `excluded`) |
 | GET/POST/PUT/DELETE | `/meetings/{id}/followup` | draft, busy flag, readiness and participants' emails / write (`instruction`, `replace`; 409 not finished, no notes, edited, no key) / save an edit / discard |
 | GET/POST/DELETE | `/meetings/{id}/chat` | chat history and busy flag / ask (returns the saved question and answer; 409 while another is answered, no transcript or no key; 503 provider down) / clear |
 | GET/POST | `/chat/threads` | conversations across meetings, most recent first / create (title, filters) |
@@ -637,16 +672,25 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
   resizable two-pane body — live transcript (virtualised list, interim line in
   muted style, auto-scroll with "jump to live") | tabs: *AI notes* (sections,
   evidence chips → scroll transcript), *Ask* (questions about the meeting,
-  answers with evidence chips, clear chat) and *My notes* (markdown editor,
-  autosave). Collapses to a single column under ~720 px so it fits beside a
+  answers with evidence chips, clear chat), *Prep* (the brief from earlier
+  meetings) and *My notes* (markdown editor, autosave). Collapses to a single column under ~720 px so it fits beside a
   video call.
+- **New meeting**: title, mode, devices, type and template, participants;
+  *Start recording* (after the consent reminder) or *Save for later*, which
+  creates a draft without recording and opens it.
+- **Saved meeting** (draft): tabs Prep (related meetings with reasons and
+  *Leave out*/*Include*, *Write brief*/*Rewrite*, points linked to their
+  meetings, suggested agenda with *Copy agenda*, a stale notice, Discard; open
+  action items, decisions, open questions) · People · Details; *Start
+  recording* and Delete in the header. Changing the title or participants
+  refreshes the related meetings.
 - **History**: search (debounced, full text), filters (type, status, date
   range), sort, pages of 25, summary preview, delete with confirm. Filters
   live in the URL so Back returns to the same list.
 - **Detail** (after Stop: finalizing, completed, needs attention): tabs
   AI notes (final summary + sections, evidence → Transcript tab) · Ask ·
   Follow-up (write with an optional instruction, edit, Copy, Open in Mail,
-  Rewrite, Discard; "check names" warning) · Transcript · My notes · People (participants, speaker matching) · Details;
+  Rewrite, Discard; "check names" warning) · Prep · Transcript · My notes · People (participants, speaker matching) · Details;
   Export menu and Delete.
 - **Action items**: open items grouped by due (Overdue, This week, Later, No
   date) with counts that double as filters; status, owner, meeting type,

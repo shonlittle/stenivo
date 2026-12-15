@@ -14,14 +14,22 @@ import json
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import cast
+from typing import Any, cast
 
 from pydantic import BaseModel
 
 from stenivo.chat.schemas import ChatAnswer, LibraryAnswer, SearchPlan
 from stenivo.domain.enums import NoteKind
 from stenivo.llm.base import LLMResult, ProviderError, Usage
-from stenivo.notes.schemas import ChunkDigest, FinalNotes, FollowupDraft, NewItem, NotesDelta
+from stenivo.notes.schemas import (
+    ChunkDigest,
+    FinalNotes,
+    FollowupDraft,
+    NewItem,
+    NotesDelta,
+    PrepBriefDraft,
+    PrepPoint,
+)
 
 Step = BaseModel | ProviderError | Callable[[str, str], BaseModel]
 
@@ -79,6 +87,7 @@ _QUESTION = re.compile(r"<question>\n(.*?)\n</question>", re.DOTALL)
 _MEETING = re.compile(r"<meeting>\n(.*?)\n</meeting>", re.DOTALL)
 _TITLE = re.compile(r"^Title: (.*)$", re.MULTILINE)
 _NOTES = re.compile(r"<notes>\n(.*?)\n</notes>", re.DOTALL)
+_EARLIER = re.compile(r"<earlier_meetings>\n(.*?)\n</earlier_meetings>", re.DOTALL)
 
 
 _DEMO_KINDS = (
@@ -109,6 +118,8 @@ class DemoLLMProvider:
     ) -> LLMResult[T]:
         if output_type is FollowupDraft:
             return await self._followup(user, output_type)
+        if output_type is PrepBriefDraft:
+            return await self._prep(user, output_type)
         if output_type is ChatAnswer:
             return await self._chat(context, output_type)
         if output_type is SearchPlan:
@@ -199,6 +210,35 @@ class DemoLLMProvider:
             output=output_type.model_validate(answer.model_dump()),
             model="demo",
             usage=Usage(input_tokens=len(user) // 4, output_tokens=40),
+            latency_ms=200,
+        )
+
+    async def _prep[T: BaseModel](self, user: str, output_type: type[T]) -> LLMResult[T]:
+        """Open action items and decisions from the earlier meetings, as the notes have them."""
+        found = _EARLIER.search(user)
+        meetings = cast(list[dict[str, Any]], json.loads(found.group(1)) if found else [])
+        points: list[PrepPoint] = []
+        for meeting in meetings:
+            for note in cast(list[dict[str, str]], meeting.get("notes", [])):
+                kind, status = note.get("kind"), note.get("status")
+                if kind == "action_item" and status in (None, "open"):
+                    owner = f" ({note['owner']})" if note.get("owner") else ""
+                    text = f"Check on: {note['text']}{owner}"
+                elif kind == "decision":
+                    text = f"Decided last time: {note['text']}"
+                else:
+                    continue
+                points.append(PrepPoint(text=text, meetings=[meeting["ref"]], notes=[note["id"]]))
+        brief = PrepBriefDraft(
+            points=points[:4]
+            or [PrepPoint(text="Demo brief: nothing open to pick up.", meetings=["m1"], notes=[])],
+            agenda=["Open action items", "Anything new"],
+        )
+        await asyncio.sleep(0.2)
+        return LLMResult(
+            output=output_type.model_validate(brief.model_dump()),
+            model="demo",
+            usage=Usage(input_tokens=len(user) // 4, output_tokens=80),
             latency_ms=200,
         )
 
