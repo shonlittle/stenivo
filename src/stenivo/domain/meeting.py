@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -98,6 +98,9 @@ class MeetingDetail(_Model):
     transcription_provider: str | None
     llm_provider: str | None
     used_external_processing: bool
+    # M17: "auto" when Stenivo stopped it because nobody answered; None before M17.
+    stop_reason: Literal["user", "auto"] | None = None
+    last_speech_at: datetime | None = None
     counts: MeetingCounts
 
 

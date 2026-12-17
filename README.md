@@ -47,6 +47,13 @@ the conversation. No bot joins your call.
   plus an AI-written "pick up from last time" with a suggested agenda, each
   point linked to the meetings it comes from. Leave out a meeting that isn't
   relevant; press *Start recording* when the meeting begins.
+- **Stops a meeting you forgot to stop**: after goodbyes and a minute of
+  quiet, or 10 minutes with nobody speaking, Stenivo asks "Has the meeting
+  ended?" (in the desktop app the window comes to the front and a
+  notification shows). Answer *Keep recording* or *Stop now*; if nobody
+  answers within 2 minutes it stops the recording and writes the summary as
+  usual. Change the waits, or turn it off, in Settings > Meeting end, or for
+  one meeting with *Don't ask in this meeting*.
 - Your own notes alongside the AI notes, never overwritten.
 - **Ask** a meeting, live or afterwards ("What did we decide about pricing?"):
   answers come only from its transcript and link to the lines they rest on;
@@ -234,6 +241,7 @@ development are documented in [.env.example](.env.example).
 | Whisper CPU threads | automatic (`STENIVO_WHISPER_THREADS=2` is gentler on older Macs, a little slower) |
 | Call audio | **This Mac** on macOS 14.4+ (`STENIVO_SYSTEM_AUDIO_TAP=false` to use BlackHole only) |
 | Tell voices apart in person | on (Settings > Transcription; needs the 30 MB voice model, downloaded once) |
+| Stop when a meeting seems over | on: asks after goodbyes + 1 min of quiet or 10 min of silence, stops 2 min later if nobody answers (Settings > Meeting end) |
 
 Past meetings are under **Meeting History**: search them, open one to read the
 summary, transcript and notes, match speaker labels to participants (or mark

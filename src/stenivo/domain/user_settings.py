@@ -40,6 +40,10 @@ class UserSettings(BaseModel):
     keep_raw_audio: bool = False
     audio_retention_days: int | None = Field(default=7, ge=1, le=3650)
     meeting_retention_days: int | None = Field(default=None, ge=1, le=36500)
+    # Meeting end (M17): ask when a meeting seems over, stop if nobody answers
+    end_detection: bool = True
+    end_silence_minutes: Literal[5, 10, 15, 30] = 10
+    end_countdown_minutes: Literal[1, 2, 5] = 2
     # Appearance
     theme: Theme = "system"
 

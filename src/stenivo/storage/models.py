@@ -116,6 +116,9 @@ class Meeting(Base):
     transcription_provider: Mapped[str | None] = mapped_column(String(64), nullable=True)
     llm_provider: Mapped[str | None] = mapped_column(String(64), nullable=True)
     used_external_processing: Mapped[bool] = mapped_column(Boolean, default=False)
+    # How recording ended (M17): "user" (Stop) or "auto" (nobody answered); NULL before M17.
+    stop_reason: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    last_speech_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
     participants: Mapped[list[Participant]] = relationship(
         back_populates="meeting",

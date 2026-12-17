@@ -146,6 +146,7 @@ src/stenivo/
             devices.py settings.py templates.py retention.py
     ws.py
   session/power.py        # keep-awake while recording (caffeinate), sleep detection
+  session/notify.py       # "has the meeting ended?": macOS notification, window to front
   desktop.py              # stenivo-app: server thread + pywebview window (on top, title)
   tools/soak.py           # stenivo-soak: long-run memory / CPU / latency vs budgets
   tools/speakers_check.py # stenivo-speakers-check: voice separation accuracy (synthetic voices)
@@ -532,6 +533,23 @@ logged and not exported. Failures save nothing.
   transitions (not offered to the user); the reason for `needs_attention`
   is in the snapshot's `attention` field. Shutdown cancels finalisation and
   marks the meeting `interrupted`; a meeting can't be deleted while finalizing.
+- **Meeting end** (M17, D45–D48): a pure rule (`domain/meeting_end.py`,
+  `EndWatch`) is fed every final transcript line (already past the
+  transcript filter, so Whisper's "Thank you." on silence doesn't count) and
+  checked every second on meeting time, so paused time never counts. It fires
+  on a goodbye ("bye everyone", "talk soon", "thanks everyone", … whole
+  words, English) in the last 30 s of speech followed by 60 s without speech,
+  or on `end_silence_minutes` (10) without speech; never while paused. The
+  controller then publishes `session.end_check` (reason, seconds left,
+  seconds silent), keeps it in the snapshot, and calls the `EndNotifier`
+  (`osascript` notification with no meeting content; in the desktop app the
+  window is brought to the front). Speech before the deadline withdraws it;
+  `POST …/session/keep` answers it (optionally "don't ask in this meeting");
+  pausing withdraws it. At the deadline (`end_countdown_minutes`, 2) the
+  controller runs the normal `stop` with `stop_reason="auto"`; after a
+  question or *Keep recording* the rule waits for new speech before asking
+  again. All of it runs in the backend, so it works with the window hidden
+  or closed. `STENIVO_END_TIMING_SCALE` shortens every wait (tests only).
 - One active session at a time (Phase 1).
 - **Recovery** on startup: any meeting in `recording|paused|finalizing` becomes
   `interrupted`. The UI offers *Resume recording* (new `recording_span`) or
@@ -548,7 +566,8 @@ meetings(id PK uuid, title, meeting_type, template_id FK, template_snapshot_json
          status, mode,
          created_at, started_at, ended_at, duration_ms, language,
          summary_preview, transcription_provider, llm_provider,
-         used_external_processing bool)            -- hard delete only
+         used_external_processing bool,
+         stop_reason NULL ('user'|'auto'), last_speech_at NULL)  -- hard delete only
 recording_spans(id, meeting_id FK, started_at, ended_at, paused_ms)   -- pause/resume/recovery
 participants(id, meeting_id FK, position, display_name, email NULL, role NULL)
 speaker_assignments(meeting_id, source, speaker_label, participant_id FK NULL)
@@ -625,6 +644,7 @@ REST (`/api`, JSON, Pydantic models, token header):
 | GET | `/meetings/{id}/session` | status, elapsed time, sources, allowed actions |
 | POST | `/meetings/{id}/session/{start,pause,resume,stop}` | lifecycle (start takes optional devices) |
 | POST | `/meetings/{id}/session/finish` | finish an interrupted / failed meeting |
+| POST | `/meetings/{id}/session/keep` | answer "has the meeting ended?" with keep recording (`stop_asking`: don't ask again in this meeting) |
 | GET | `/meetings/{id}/transcript` | paginated segments, with `speaker_name` where the label is matched |
 | GET | `/meetings/{id}/notes` | notes, rolling summary, final summary, status, token usage |
 | POST/PATCH/DELETE | `/meetings/{id}/notes`, `/notes/{note_id}` | user add/edit (locks) / delete (tombstone) |
@@ -651,7 +671,7 @@ REST (`/api`, JSON, Pydantic models, token header):
 | GET | `/health` | readiness incl. model loaded, permissions |
 
 WebSocket `/api/meetings/{id}/events`: server → client events `hello`
-(snapshot), `session.state`, `audio.level`, `source.status`, `audio.warning`,
+(snapshot), `session.state`, `session.end_check`, `audio.level`, `source.status`, `audio.warning`,
 `transcript.interim | final | gap`, `transcription.status`, `notes.updated`
 (full notes view), `notes.status`, `ping`, `resync`. Each event has a monotonic `seq` within the server
 process; every `hello` sets the client's baseline and the client then fetches
@@ -674,7 +694,10 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
   evidence chips → scroll transcript), *Ask* (questions about the meeting,
   answers with evidence chips, clear chat), *Prep* (the brief from earlier
   meetings) and *My notes* (markdown editor, autosave). Collapses to a single column under ~720 px so it fits beside a
-  video call.
+  video call. When Stenivo asks whether the meeting has ended, a banner above
+  the panes (focused, not a live region) shows why, the countdown, *Stop now*,
+  *Keep recording* and *Don't ask in this meeting*; a meeting it stopped says
+  so on its detail page, with the time anyone last spoke.
 - **New meeting**: title, mode, devices, type and template, participants;
   *Start recording* (after the consent reminder) or *Save for later*, which
   creates a draft without recording and opens it.
@@ -705,7 +728,8 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
   source was deleted.
 - **Settings**: Audio (default devices, echo gate), Transcription (provider,
   Whisper size + download), AI notes (provider, write-only API key, models,
-  frequency, default template), Retention (preview + confirm), Appearance.
+  frequency, default template), Meeting end (on/off, silence wait, countdown),
+  Retention (preview + confirm), Appearance.
   Each field saves on change; environment-locked fields are read-only. Device
   and model changes apply to the next recording; a meeting in progress keeps
   the Whisper model it started with.

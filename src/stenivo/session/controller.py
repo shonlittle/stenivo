@@ -48,7 +48,14 @@ from stenivo.audio.types import (
 )
 from stenivo.config import Settings
 from stenivo.domain.enums import AudioSource, MeetingStatus, RecordingMode
+from stenivo.domain.meeting_end import (
+    FAREWELL_SILENCE_SECONDS,
+    FAREWELL_WINDOW_SECONDS,
+    EndReason,
+    EndWatch,
+)
 from stenivo.domain.session import (
+    EndCheckView,
     SessionSnapshot,
     SourceView,
     SourceWarning,
@@ -61,6 +68,7 @@ from stenivo.llm.base import ProviderError
 from stenivo.notes.finalize import Finalizer
 from stenivo.notes.service import NotesService
 from stenivo.session.hub import EventHub
+from stenivo.session.notify import EndNotifier, NoNotifier
 from stenivo.session.power import KeepAwake, NoKeepAwake, SleepDetector
 from stenivo.storage.errors import ConflictError
 from stenivo.storage.sessions import SessionStore
@@ -80,6 +88,7 @@ from stenivo.transcription.whisper import WhisperModelManager, WhisperTranscribe
 logger = logging.getLogger(__name__)
 
 HEARTBEAT_SECONDS = 5.0
+END_CHECK_SECONDS = 1.0  # how often to ask "has the meeting ended?" (M17)
 SLEEP_NOTICE_SECONDS = 120.0
 _CANNOT_START = {
     MeetingStatus.RECORDING: "This meeting is already recording.",
@@ -132,6 +141,20 @@ class _Active:
     heartbeat: asyncio.Task[None] | None = None
     sleep: SleepDetector = field(default_factory=SleepDetector)
     slept_notice_at: float | None = None  # monotonic time the sleep notice went up
+    # Meeting end (M17): None when this recording doesn't ask.
+    end_watch: EndWatch | None = None
+    end_countdown_s: float = 120.0
+    end_check: _EndCheck | None = None
+    end_task: asyncio.Task[None] | None = None
+    last_speech_at: datetime | None = None  # wall clock, saved when it stops
+
+
+@dataclass
+class _EndCheck:
+    """An open "has the meeting ended?" question; times in meeting seconds."""
+
+    reason: EndReason
+    deadline: float
 
 
 class SessionController:
@@ -153,6 +176,7 @@ class SessionController:
         finalizer: Finalizer | None = None,
         keep_awake: KeepAwake | None = None,
         voices: SpeakerModelManager | None = None,
+        notifier: EndNotifier | None = None,
     ) -> None:
         self._env = env
         self._store = store
@@ -169,6 +193,8 @@ class SessionController:
         self._notes = notes
         self._finalizer = finalizer
         self._keep_awake: KeepAwake = keep_awake or NoKeepAwake()
+        self._notifier: EndNotifier = notifier or NoNotifier()
+        self._auto_stops: set[asyncio.Task[None]] = set()
         self._active: _Active | None = None
         self._lock = asyncio.Lock()
         self._finalizing: dict[str, asyncio.Task[None]] = {}
@@ -218,6 +244,8 @@ class SessionController:
                 state="degraded" if active.transcription_state == "degraded" else "ok",
                 message=active.transcription_message,
             ),
+            end_check=self._end_view(active),
+            end_detection=active.end_watch is not None,
             seq=self._hub.seq,
         )
 
@@ -318,6 +346,16 @@ class SessionController:
                 raise SessionError(str(exc)) from exc
             self._keep_awake.hold()
             active.heartbeat = asyncio.create_task(self._heartbeat(active))
+            if user.end_detection:
+                scale = self._env.end_timing_scale
+                active.end_watch = EndWatch(
+                    start=engine.clock.seconds(),
+                    silence_s=user.end_silence_minutes * 60 * scale,
+                    farewell_silence_s=FAREWELL_SILENCE_SECONDS * scale,
+                    farewell_window_s=FAREWELL_WINDOW_SECONDS * scale,
+                )
+                active.end_countdown_s = user.end_countdown_minutes * 60 * scale
+                active.end_task = asyncio.create_task(self._watch_end(active))
             if self._notes is not None:
                 await self._notes.start(meeting_id)
             logger.info("Recording started", extra={"meeting_id": meeting_id, "mode": mode.value})
@@ -328,6 +366,9 @@ class SessionController:
             active = self._require_active(meeting_id)
             await self._store.transition(meeting_id, "pause")
             active.engine.pause()
+            if active.end_check is not None:  # a paused meeting is never asked
+                active.end_check = None
+                self._publish_end_check(active)
             active.paused_since = time.monotonic()
             self._keep_awake.release()  # paused: the Mac may sleep
             await self._store.save_duration(meeting_id, active.engine.clock.ms())
@@ -344,10 +385,19 @@ class SessionController:
                 active.paused_since = None
             return await self._publish_state(meeting_id)
 
-    async def stop(self, meeting_id: str) -> SessionSnapshot:
+    async def stop(self, meeting_id: str, *, auto: bool = False) -> SessionSnapshot:
+        """Stop recording; ``auto`` when nobody answered "has the meeting ended?"."""
         async with self._lock:
             active = self._require_active(meeting_id)
-            await self._store.transition(meeting_id, "stop")
+            if auto and active.end_check is None:  # answered (or spoken over) meanwhile
+                return await self.snapshot(meeting_id)
+            active.end_check = None
+            await self._store.transition(
+                meeting_id,
+                "stop",
+                stop_reason="auto" if auto else "user",
+                last_speech_at=active.last_speech_at,
+            )
             await self._publish_state(meeting_id)
             try:
                 await self._wind_down(active)
@@ -358,9 +408,57 @@ class SessionController:
                 )
                 await self._store.transition(meeting_id, "fail")
                 return await self._publish_state(meeting_id)
-            logger.info("Recording stopped", extra={"meeting_id": meeting_id})
+            logger.info("Recording stopped", extra={"meeting_id": meeting_id, "auto": auto})
             self._launch_finalize(meeting_id)
             return await self.snapshot(meeting_id)
+
+    async def keep(self, meeting_id: str, *, stop_asking: bool = False) -> SessionSnapshot:
+        """The meeting hasn't ended: keep recording (and maybe stop asking)."""
+        async with self._lock:
+            active = self._require_active(meeting_id)
+            if active.end_watch is not None:
+                active.end_watch.disarm()  # ask again only after new speech
+            if stop_asking:
+                self._stop_watching(active)
+            had_question = active.end_check is not None
+            active.end_check = None
+            logger.info(
+                "Recording kept going",
+                extra={"meeting_id": meeting_id, "asked": had_question, "stop_asking": stop_asking},
+            )
+            if had_question:
+                self._publish_end_check(active)
+            return await self._publish_state(meeting_id)
+
+    async def check_end(self, meeting_id: str, now: float | None = None) -> None:
+        """Ask, or stop when the question went unanswered (``now``: meeting seconds)."""
+        active = self._active
+        if active is None or active.meeting_id != meeting_id or active.end_watch is None:
+            return
+        if active.engine.clock.paused:
+            return
+        if now is None:
+            now = active.engine.clock.seconds()
+        check = active.end_check
+        if check is not None:
+            if now >= check.deadline:
+                self._launch_auto_stop(meeting_id)
+            return
+        reason = active.end_watch.check(now)
+        if reason is None:
+            return
+        active.end_watch.disarm()
+        active.end_check = _EndCheck(reason=reason, deadline=now + active.end_countdown_s)
+        logger.info(
+            "Asking whether the meeting has ended",
+            extra={
+                "meeting_id": meeting_id,
+                "reason": reason,
+                "silent_seconds": round(now - active.end_watch.last_speech),
+            },
+        )
+        self._publish_end_check(active, now)
+        self._notifier.meeting_may_have_ended()
 
     async def finish(self, meeting_id: str) -> SessionSnapshot:
         """Finish an interrupted meeting, or retry one that needs attention."""
@@ -466,6 +564,7 @@ class SessionController:
             active.heartbeat.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await active.heartbeat
+        self._stop_watching(active)
         try:
             await asyncio.to_thread(active.engine.stop)
             await active.transcription.drain()
@@ -586,7 +685,9 @@ class SessionController:
             if clips is not None and (clips / f"{kind.value}.wav").exists():
                 return SyntheticSource.looping(kind, clips / f"{kind.value}.wav")
             offset = 0.0 if kind is AudioSource.SYSTEM else 1.6
-            return SyntheticSource(kind, offset_seconds=offset)
+            return SyntheticSource(
+                kind, offset_seconds=offset, talk_limit_seconds=self._env.synthetic_talk_seconds
+            )
         if kind is AudioSource.SYSTEM and device_name == THIS_MAC:
             return TapHelperSource(self._env.tap_helper)
         return DeviceSource(self._backend, kind, device_name)
@@ -614,6 +715,61 @@ class SessionController:
                 await self._store.save_duration(active.meeting_id, active.engine.clock.ms())
             except Exception:
                 logger.exception("Heartbeat failed")
+
+    async def _watch_end(self, active: _Active) -> None:
+        while True:
+            await asyncio.sleep(END_CHECK_SECONDS)
+            try:
+                await self.check_end(active.meeting_id)
+            except Exception:
+                logger.exception("Checking for the meeting's end failed")
+
+    def _stop_watching(self, active: _Active) -> None:
+        """No more questions in this recording (stopped, or "don't ask")."""
+        active.end_watch = None
+        task, active.end_task = active.end_task, None
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
+
+    def _launch_auto_stop(self, meeting_id: str) -> None:
+        if self._auto_stops:
+            return  # already stopping
+
+        async def run() -> None:
+            try:
+                await self.stop(meeting_id, auto=True)
+            except Exception as exc:  # e.g. the user stopped it at the same moment
+                logger.info(
+                    "Automatic stop skipped",
+                    extra={"meeting_id": meeting_id, "error": type(exc).__name__},
+                )
+
+        task = asyncio.create_task(run())
+        self._auto_stops.add(task)
+        task.add_done_callback(self._auto_stops.discard)
+
+    def _end_view(self, active: _Active, now: float | None = None) -> EndCheckView | None:
+        check, watch = active.end_check, active.end_watch
+        if check is None or watch is None:
+            return None
+        if now is None:
+            now = active.engine.clock.seconds()
+        return EndCheckView(
+            reason=check.reason,
+            seconds_left=round(max(0.0, check.deadline - now), 1),
+            silent_seconds=round(max(0.0, now - watch.last_speech), 1),
+        )
+
+    def _publish_end_check(self, active: _Active, now: float | None = None) -> None:
+        view = self._end_view(active, now)
+        self._hub.publish(
+            active.meeting_id,
+            {
+                "type": "session.end_check",
+                "active": view is not None,
+                "check": view.model_dump(mode="json") if view is not None else None,
+            },
+        )
 
     def _check_sleep(self, active: _Active) -> None:
         """Tell the user the Mac slept; the notice clears itself after a while."""
@@ -695,6 +851,19 @@ class SessionController:
             }
         self._hub.publish(meeting_id, payload)
 
+    def _heard(self, active: _Active, event: TranscriptFinal) -> None:
+        """Someone spoke: the meeting goes on (cancels an open question)."""
+        if not event.text.strip():
+            return
+        active.last_speech_at = datetime.now(UTC)
+        if active.end_watch is None:
+            return
+        active.end_watch.heard(event.text, event.end_ms / 1000)
+        if active.end_check is not None:
+            active.end_check = None
+            logger.info("Speech answered the end question", extra={"meeting_id": active.meeting_id})
+            self._publish_end_check(active)
+
     def _on_transcript_event(self, meeting_id: str, event: TranscriptEvent) -> None:
         active = self._active
         if isinstance(event, TranscriptionStatus) and active and active.meeting_id == meeting_id:
@@ -702,5 +871,7 @@ class SessionController:
             active.transcription_message = event.message
         # Persist-before-publish already happened in TranscriptionService.
         self._hub.publish(meeting_id, event.model_dump(mode="json"))
+        if isinstance(event, TranscriptFinal) and active and active.meeting_id == meeting_id:
+            self._heard(active, event)
         if isinstance(event, TranscriptFinal) and self._notes is not None:
             self._notes.on_final(meeting_id, event.text)

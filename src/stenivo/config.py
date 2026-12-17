@@ -93,6 +93,8 @@ class Settings(BaseSettings):
     # With the synthetic backend: loop <dir>/mic.wav and <dir>/system.wav
     # instead of generated tones (the soak test uses recorded speech).
     synthetic_audio_dir: Path | None = None
+    # With the synthetic backend: talk for this long, then go quiet (end-detection tests).
+    synthetic_talk_seconds: float | None = Field(default=None, gt=0)
     system_device_hint: str = "blackhole"
     # System audio without BlackHole (M10): the stenivo-tap helper on macOS 14.4+.
     system_audio_tap: bool = True
@@ -113,6 +115,12 @@ class Settings(BaseSettings):
     keep_raw_audio: bool = False
     # Ask macOS not to idle-sleep while recording (``caffeinate -i``).
     prevent_sleep: bool = True
+
+    # --- Meeting end (M17) --------------------------------------------------
+    # A macOS notification when Stenivo asks whether the meeting has ended.
+    notify_meeting_end: bool = True
+    # Shortens every end-detection wait (silence, countdown); tests only.
+    end_timing_scale: float = Field(default=1.0, gt=0, le=1)
 
     @field_validator("host")
     @classmethod

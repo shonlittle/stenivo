@@ -94,6 +94,21 @@ class TranscriptionView(BaseModel):
     message: str | None = None
 
 
+class EndCheckView(BaseModel):
+    """Stenivo asked whether the meeting has ended (M17, D47)."""
+
+    reason: Literal["silence", "farewell"]
+    seconds_left: float = Field(description="Until the recording stops by itself")
+    silent_seconds: float = Field(description="Since anyone last spoke")
+
+
+class KeepRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # "Don't ask in this meeting": no more questions until it stops.
+    stop_asking: bool = False
+
+
 class SessionSnapshot(BaseModel):
     meeting_id: str
     status: S
@@ -105,5 +120,9 @@ class SessionSnapshot(BaseModel):
     transcription: TranscriptionView | None = None
     attention: str | None = Field(
         default=None, description="Why the meeting needs attention (status needs_attention)"
+    )
+    end_check: EndCheckView | None = None
+    end_detection: bool = Field(
+        default=False, description="This recording asks when the meeting seems over"
     )
     seq: int = 0

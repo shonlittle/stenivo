@@ -42,7 +42,13 @@ const RESTART_FIELDS = new Set<keyof UserSettings>([
   'stt_provider',
   'whisper_model',
   'voice_separation',
+  'end_detection',
+  'end_silence_minutes',
+  'end_countdown_minutes',
 ])
+
+const SILENCE_MINUTES: UserSettings['end_silence_minutes'][] = [5, 10, 15, 30]
+const COUNTDOWN_MINUTES: UserSettings['end_countdown_minutes'][] = [1, 2, 5]
 
 export function SettingsPage() {
   const client = useQueryClient()
@@ -179,6 +185,76 @@ export function SettingsPage() {
           </span>
         </label>
         <ModelGate kind="voices" enabled={values.voice_separation} />
+      </Section>
+
+      <Section
+        title="Meeting end"
+        description="For when a recording is left running after the meeting."
+      >
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={values.end_detection}
+            disabled={locked.has('end_detection')}
+            onChange={(e) => void quietSave({ end_detection: e.target.checked })}
+          />
+          <span>
+            <span className="font-medium">Stop recording when a meeting seems over</span>
+            <span className="block text-xs text-muted">
+              After goodbyes and a minute of quiet, or a long silence, Stenivo asks whether the
+              meeting has ended. If nobody answers, it stops the recording and writes the summary.
+            </span>
+          </span>
+        </label>
+        {values.end_detection && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Ask after this much silence" name="end_silence_minutes" locked={locked}>
+              <select
+                className={field}
+                value={values.end_silence_minutes}
+                disabled={locked.has('end_silence_minutes')}
+                onChange={(e) =>
+                  void quietSave({
+                    end_silence_minutes: Number(
+                      e.target.value,
+                    ) as UserSettings['end_silence_minutes'],
+                  })
+                }
+              >
+                {SILENCE_MINUTES.map((m) => (
+                  <option key={m} value={m}>
+                    {m} minutes
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field
+              label="Stop if nobody answers within"
+              name="end_countdown_minutes"
+              locked={locked}
+            >
+              <select
+                className={field}
+                value={values.end_countdown_minutes}
+                disabled={locked.has('end_countdown_minutes')}
+                onChange={(e) =>
+                  void quietSave({
+                    end_countdown_minutes: Number(
+                      e.target.value,
+                    ) as UserSettings['end_countdown_minutes'],
+                  })
+                }
+              >
+                {COUNTDOWN_MINUTES.map((m) => (
+                  <option key={m} value={m}>
+                    {m === 1 ? '1 minute' : `${m} minutes`}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+        )}
       </Section>
 
       <Section

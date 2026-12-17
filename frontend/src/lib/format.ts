@@ -21,6 +21,10 @@ export function formatDateTime(iso: string): string {
   })
 }
 
+export function formatTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+}
+
 export const STATUS_LABELS: Record<MeetingStatus, string> = {
   draft: 'Not started',
   recording: 'Recording',
