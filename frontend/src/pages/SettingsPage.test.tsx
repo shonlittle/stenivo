@@ -80,6 +80,21 @@ describe('SettingsPage', () => {
     expect(await screen.findByText('Saved — applies to the next recording')).toBeInTheDocument()
   })
 
+  it('sets when a meeting that seems over is stopped, or turns it off', async () => {
+    const { calls } = mockApi(routes())
+    renderPage()
+    await userEvent.selectOptions(await screen.findByLabelText('Ask after this much silence'), '15')
+    expect(patches(calls).at(-1)).toEqual({ end_silence_minutes: 15 })
+    await userEvent.selectOptions(screen.getByLabelText('Stop if nobody answers within'), '5')
+    expect(patches(calls).at(-1)).toEqual({ end_countdown_minutes: 5 })
+    expect(await screen.findByText('Saved — applies to the next recording')).toBeInTheDocument()
+    await userEvent.click(screen.getByLabelText(/stop recording when a meeting seems over/i))
+    expect(patches(calls).at(-1)).toEqual({ end_detection: false })
+    await waitFor(() =>
+      expect(screen.queryByLabelText('Ask after this much silence')).not.toBeInTheDocument(),
+    )
+  })
+
   it('saves numbers on blur and rejects out-of-range values', async () => {
     const { calls } = mockApi(routes())
     renderPage()

@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from stenivo.api.deps import ServicesDep
 from stenivo.api.security import ALLOWED_HOSTS
-from stenivo.domain.session import SessionSnapshot, StartRequest
+from stenivo.domain.session import KeepRequest, SessionSnapshot, StartRequest
 from stenivo.storage.errors import NotFoundError
 
 logger = logging.getLogger(__name__)
@@ -60,6 +60,15 @@ async def resume(services: ServicesDep, meeting_id: str) -> SessionSnapshot:
 @router.post("/meetings/{meeting_id}/session/stop")
 async def stop(services: ServicesDep, meeting_id: str) -> SessionSnapshot:
     return await services.sessions.stop(meeting_id)
+
+
+@router.post("/meetings/{meeting_id}/session/keep")
+async def keep(
+    services: ServicesDep, meeting_id: str, body: KeepRequest | None = None
+) -> SessionSnapshot:
+    """The meeting hasn't ended: answer "has the meeting ended?" (M17)."""
+    request = body or KeepRequest()
+    return await services.sessions.keep(meeting_id, stop_asking=request.stop_asking)
 
 
 @router.post("/meetings/{meeting_id}/session/finish")

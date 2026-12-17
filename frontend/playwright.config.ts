@@ -11,6 +11,8 @@ const dataDir = mkdtempSync(join(tmpdir(), 'stenivo-e2e-'))
 
 export default defineConfig({
   testDir: './e2e',
+  // Needs audio that goes quiet and short waits: its own server, playwright.meeting-end.config.ts.
+  testIgnore: 'meeting-end.spec.ts',
   timeout: 60_000,
   // No retries: the server is shared and only one meeting records at a time,
   // so a retry would start while the failed attempt is still recording.

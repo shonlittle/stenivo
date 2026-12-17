@@ -201,6 +201,7 @@ class SyntheticSource(ArraySource):
         offset_seconds: float = 0.0,
         frequency: float = 220.0,
         cycle: Samples | None = None,
+        talk_limit_seconds: float | None = None,
     ) -> None:
         if cycle is None:
             n_talk = round(talk_seconds * SAMPLE_RATE)
@@ -210,7 +211,21 @@ class SyntheticSource(ArraySource):
             cycle = np.concatenate([burst, np.zeros(n_pause, dtype=np.float32)])
         lead = np.zeros(round(offset_seconds * SAMPLE_RATE), dtype=np.float32)
         self._cycle = cycle.astype(np.float32, copy=False)
-        super().__init__(kind, np.concatenate([lead, self._cycle]), realtime=True, name="Synthetic")
+        # After the limit only silence follows (tests of meeting-end detection).
+        self._talk_left: int | None = (
+            None if talk_limit_seconds is None else round(talk_limit_seconds * SAMPLE_RATE)
+        )
+        super().__init__(
+            kind, np.concatenate([lead, self._next_cycle()]), realtime=True, name="Synthetic"
+        )
+
+    def _next_cycle(self) -> Samples:
+        if self._talk_left is None:
+            return self._cycle
+        if self._talk_left <= 0:
+            return np.zeros(len(self._cycle), dtype=np.float32)
+        self._talk_left -= len(self._cycle)
+        return self._cycle
 
     @classmethod
     def looping(cls, kind: AudioSource, path: Path) -> SyntheticSource:
@@ -222,6 +237,6 @@ class SyntheticSource(ArraySource):
         # real-time pacing a block ahead of the audio, and timestamps would
         # fall further behind the clock on every loop (found by the soak test).
         while len(self._samples) - self._pos < self._block:
-            self._samples = np.concatenate([self._samples[self._pos :], self._cycle])
+            self._samples = np.concatenate([self._samples[self._pos :], self._next_cycle()])
             self._pos = 0
         return super().read(timeout)

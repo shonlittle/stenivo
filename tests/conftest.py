@@ -58,6 +58,7 @@ def settings(tmp_path: Path, frontend_dist: Path) -> Settings:
         session_token=TEST_TOKEN,  # pyright: ignore[reportArgumentType]
         secret_store="memory",
         prevent_sleep=False,  # don't change the developer's power settings
+        notify_meeting_end=False,  # no macOS notifications from tests
         tap_helper=tmp_path / "no-tap-helper",  # tests never record this Mac's audio
     )
 

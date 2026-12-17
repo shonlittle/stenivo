@@ -5,6 +5,7 @@ import {
   type LiveEvent,
   type LiveState,
   elapsedMs,
+  endCountdown,
   formatClock,
   fromSnapshot,
   initialLive,
@@ -283,5 +284,32 @@ describe('notes', () => {
     const state = apply([{ type: 'notes.updated', seq: 1, notes: notes(3, 'live') }])
     expect(withNotes(state, notes(2, 'old')).notes?.items[0]?.text).toBe('live')
     expect(withNotes(state, notes(3, 'edited')).notes?.items[0]?.text).toBe('edited')
+  })
+})
+
+describe('has the meeting ended?', () => {
+  const check = { reason: 'farewell' as const, seconds_left: 120, silent_seconds: 60 }
+
+  it('opens, counts down and closes from events', () => {
+    let state = apply([{ type: 'hello', seq: 0, snapshot: snapshot() }])
+    state = reduceLive(state, { type: 'session.end_check', seq: 2, active: true, check }, 1000)
+    expect(state.endCheck).toEqual(check)
+    expect(endCountdown(state, 31_000)).toBe(90)
+    expect(endCountdown(state, 500_000)).toBe(0)
+    state = reduceLive(state, { type: 'session.end_check', seq: 3, active: false, check: null }, 0)
+    expect(state.endCheck).toBeNull()
+    expect(endCountdown(state, 0)).toBe(0)
+  })
+
+  it('comes back with the snapshot after a reload', () => {
+    const state = fromSnapshot(initialLive(), snapshot({ end_check: check }), 5)
+    expect(state.endCheck).toEqual(check)
+    expect(state.endCheckAt).toBe(5)
+  })
+
+  it('closes when the recording is no longer live', () => {
+    let state = fromSnapshot(initialLive(), snapshot({ end_check: check }), 0)
+    state = fromSnapshot(state, snapshot({ status: 'finalizing', live: false, seq: 4 }), 0)
+    expect(state.endCheck).toBeNull()
   })
 })

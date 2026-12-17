@@ -68,3 +68,29 @@ def test_upgrade_is_idempotent_and_keeps_data(tmp_path: Path) -> None:
     dbmod.upgrade(path)
     with sqlite3.connect(path) as conn:
         assert conn.execute("SELECT value_json FROM settings").fetchone() == ('"dark"',)
+
+
+def test_stop_reason_downgrade_keeps_meetings_and_their_transcripts(tmp_path: Path) -> None:
+    """0008 drops its columns in place: rebuilding ``meetings`` would cascade-delete."""
+    path = tmp_path / "stenivo.db"
+    dbmod.upgrade(path)
+    with sqlite3.connect(path) as conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute(
+            "INSERT INTO meetings(id, title, meeting_type, mode, status, language, created_at, "
+            "updated_at, duration_ms, used_external_processing, stop_reason) VALUES "
+            "('m1', 'Sync', 'general', 'virtual', 'completed', 'en', '2026-12-16', "
+            "'2026-12-16', 0, 0, 'auto')"
+        )
+        conn.execute(
+            "INSERT INTO transcript_segments(meeting_id, source, speaker_label, start_ms, "
+            "end_ms, text, provider, created_at) VALUES "
+            "('m1', 'mic', 'Me', 0, 1000, 'hello', 'fake', '2026-12-16')"
+        )
+    dbmod.downgrade(path, "0007")
+    with sqlite3.connect(path) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(meetings)")}
+        assert "stop_reason" not in columns
+        assert "last_speech_at" not in columns
+        assert conn.execute("SELECT COUNT(*) FROM transcript_segments").fetchone() == (1,)
+    dbmod.upgrade(path)

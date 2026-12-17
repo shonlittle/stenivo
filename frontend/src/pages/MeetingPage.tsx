@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Loader2, Trash2, WifiOff } from 'lucide-react'
-import { useCallback, useMemo, useState } from 'react'
+import { AlertTriangle, DoorOpen, Loader2, Trash2, WifiOff } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Group, Panel, Separator } from 'react-resizable-panels'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 
@@ -8,6 +8,7 @@ import { AiNotesPanel } from '../components/AiNotesPanel'
 import { ChatPanel } from '../components/ChatPanel'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { ConsentDialog } from '../components/ConsentDialog'
+import { EndCheckBanner } from '../components/EndCheckBanner'
 import { ExportMenu } from '../components/ExportMenu'
 import { FollowupPanel } from '../components/FollowupPanel'
 import { LevelMeter } from '../components/LevelMeter'
@@ -19,12 +20,13 @@ import { TranscriptView } from '../components/TranscriptView'
 import { useLiveMeeting } from '../hooks/useLiveMeeting'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useNow } from '../hooks/useNow'
-import { formatDateTime, formatDuration } from '../lib/format'
-import { elapsedMs, formatClock } from '../lib/live'
+import { formatDateTime, formatDuration, formatTime } from '../lib/format'
+import { elapsedMs, endCountdown, formatClock } from '../lib/live'
 import {
   deleteMeeting,
   deleteNote,
   getMeeting,
+  keepRecording,
   patchNote,
   refreshNotes,
   renameMeeting,
@@ -136,6 +138,24 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
       setBusy(false)
     }
   }
+
+  const keep = async (stopAsking: boolean) => {
+    setBusy(true)
+    setError(null)
+    try {
+      applySnapshot(await keepRecording(meeting.id, stopAsking))
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // Recording ended here (Stop, or stopped by itself): re-read how it ended.
+  const settled = review && !REVIEW.has(meeting.status)
+  useEffect(() => {
+    if (settled) void client.invalidateQueries({ queryKey: ['meeting', meeting.id] })
+  }, [settled, client, meeting.id])
 
   const start = async () => {
     setConsentOpen(false)
@@ -285,6 +305,15 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
       </header>
 
       <div className="space-y-1 px-4 pt-2 empty:hidden">
+        {recording && state.endCheck && (
+          <EndCheckBanner
+            check={state.endCheck}
+            secondsLeft={endCountdown(state, now)}
+            busy={busy}
+            onStop={() => void run('stop')}
+            onKeep={(stopAsking) => void keep(stopAsking)}
+          />
+        )}
         {error && <Banner tone="error">{error}</Banner>}
         {connection === 'reconnecting' && (
           <Banner tone="warning" icon={<WifiOff aria-hidden className="size-4" />}>
@@ -308,6 +337,14 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
             {snapshot?.attention ??
               "The summary couldn't be written. Your transcript and notes are saved."}{' '}
             Use Retry summary to try again.
+          </Banner>
+        )}
+        {review && meeting.stop_reason === 'auto' && (
+          <Banner tone="info" icon={<DoorOpen aria-hidden className="size-4" />}>
+            Stopped automatically: nobody answered “Has the meeting ended?”.{' '}
+            {meeting.last_speech_at
+              ? `Nobody had spoken since ${formatTime(meeting.last_speech_at)}.`
+              : 'Nobody spoke during the recording.'}
           </Banner>
         )}
         {state.transcription.state === 'degraded' && (

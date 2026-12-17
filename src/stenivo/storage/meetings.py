@@ -504,6 +504,8 @@ async def _detail(session: AsyncSession, meeting: m.Meeting) -> MeetingDetail:
             "transcription_provider": meeting.transcription_provider,
             "llm_provider": meeting.llm_provider,
             "used_external_processing": meeting.used_external_processing,
+            "stop_reason": meeting.stop_reason,
+            "last_speech_at": meeting.last_speech_at,
             "counts": MeetingCounts(
                 transcript_segments=segments or 0,
                 notes=sum(by_kind.values()),

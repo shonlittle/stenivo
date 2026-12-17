@@ -90,6 +90,10 @@ export const getSession = (id: string) => apiFetch<SessionSnapshot>(`/meetings/$
 export const sessionAction = (id: string, action: SessionAction, body?: StartRequest) =>
   apiFetch<SessionSnapshot>(`/meetings/${id}/session/${action}`, json(body ?? {}))
 
+/** The meeting hasn't ended: keep recording, and with `stopAsking` don't ask again. */
+export const keepRecording = (id: string, stopAsking = false) =>
+  apiFetch<SessionSnapshot>(`/meetings/${id}/session/keep`, json({ stop_asking: stopAsking }))
+
 export const getActiveSession = () => apiFetch<{ meeting_id: string | null }>('/session')
 
 export const getDevices = (refresh = false) =>

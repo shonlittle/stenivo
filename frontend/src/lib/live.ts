@@ -7,6 +7,7 @@
  */
 
 import type {
+  EndCheck,
   NotesStatus,
   NotesView,
   SessionSnapshot,
@@ -38,6 +39,9 @@ export interface LiveState {
   transcription: { state: 'ok' | 'degraded'; message: string | null }
   notes: NotesView | null
   notesStatus: NotesStatus | null
+  /** "Has the meeting ended?" and when it arrived (performance.now(), for the countdown). */
+  endCheck: EndCheck | null
+  endCheckAt: number
 }
 
 export type LiveEvent =
@@ -90,6 +94,7 @@ export type LiveEvent =
   | { type: 'notes.updated'; seq: number; notes: NotesView }
   | { type: 'notes.status'; seq: number; status: NotesStatus }
   | { type: 'ping'; seq: number }
+  | { type: 'session.end_check'; seq: number; active: boolean; check: EndCheck | null }
   /** Speaker labels settled at the end of an in-person meeting: re-read the transcript. */
   | { type: 'transcript.relabelled'; seq: number }
   | { type: 'resync' }
@@ -107,6 +112,8 @@ export function initialLive(): LiveState {
     transcription: { state: 'ok', message: null },
     notes: null,
     notesStatus: null,
+    endCheck: null,
+    endCheckAt: 0,
   }
 }
 
@@ -157,6 +164,9 @@ export function fromSnapshot(state: LiveState, snapshot: SessionSnapshot, now: n
         }
       : state.transcription,
     interims: snapshot.live ? state.interims : {},
+    ...(stale
+      ? {}
+      : { endCheck: snapshot.live ? (snapshot.end_check ?? null) : null, endCheckAt: now }),
   }
 }
 
@@ -256,6 +266,8 @@ export function reduceLive(state: LiveState, event: LiveEvent, now: number): Liv
       return { ...next, notes: event.notes, notesStatus: event.notes.status }
     case 'notes.status':
       return { ...next, notesStatus: event.status }
+    case 'session.end_check':
+      return { ...next, endCheck: event.active ? event.check : null, endCheckAt: now }
   }
 }
 
@@ -265,6 +277,12 @@ export function elapsedMs(state: LiveState, now: number): number {
   if (!snap) return 0
   if (snap.status !== 'recording' || !snap.live) return snap.elapsed_ms
   return snap.elapsed_ms + Math.max(0, now - state.snapshotAt)
+}
+
+/** Seconds until an open "has the meeting ended?" stops the recording. */
+export function endCountdown(state: LiveState, now: number): number {
+  if (!state.endCheck) return 0
+  return Math.max(0, state.endCheck.seconds_left - (now - state.endCheckAt) / 1000)
 }
 
 export function formatClock(ms: number): string {

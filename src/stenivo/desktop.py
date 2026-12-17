@@ -4,7 +4,8 @@ Runs the same loopback server as ``stenivo`` on a background thread and shows
 the UI in a native window (pywebview, WebKit) instead of a browser tab. The
 page can call two things on the window, nothing else: keep it on top of other
 windows (beside a video call) and mirror its title, so the recording
-indicator (``● REC``) shows in the title bar and Mission Control.
+indicator (``● REC``) shows in the title bar and Mission Control. The backend
+brings the window to the front when it asks whether a meeting has ended (M17).
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import uvicorn
 
 from stenivo.app import create_app
 from stenivo.main import bootstrap
+from stenivo.session.notify import MacNotifier
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +53,20 @@ def clean_title(title: object) -> str:
     """Only short plain text reaches the title bar."""
     text = " ".join(str(title).split())[:MAX_TITLE]
     return text or TITLE
+
+
+def bring_forward(window: Any) -> None:
+    """Show the window in front of other apps (not pinned on top)."""
+    window.restore()  # pywebview hands these to the main thread itself
+    window.show()
+    try:  # AppKit only on the main thread
+        from AppKit import NSApplication  # pyright: ignore  # PyObjC, with pywebview
+        from PyObjCTools import AppHelper  # pyright: ignore
+
+        app: Any = NSApplication.sharedApplication()  # pyright: ignore
+        AppHelper.callAfter(app.activateIgnoringOtherApps_, True)  # pyright: ignore
+    except Exception as exc:  # not fatal: the notification still shows
+        logger.info("Could not activate the app: %s", type(exc).__name__)
 
 
 def _serve(server: uvicorn.Server) -> None:
@@ -113,6 +129,9 @@ def run(argv: list[str] | None = None) -> None:
         text_select=True,
     )
     api.attach(window)
+    services = getattr(app.state, "services", None)
+    if services is not None and isinstance(services.notifier, MacNotifier) and window is not None:
+        services.notifier.bring_forward = lambda: bring_forward(window)
 
     def closing() -> bool:
         """Closing the window quits Stenivo: ask first if a meeting is recording."""

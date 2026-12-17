@@ -53,6 +53,9 @@ export interface MeetingDetail {
   transcription_provider: string | null
   llm_provider: string | null
   used_external_processing: boolean
+  /** How recording ended: "auto" when nobody answered "has the meeting ended?" (M17). */
+  stop_reason?: 'user' | 'auto' | null
+  last_speech_at?: string | null
   counts: { transcript_segments: number; notes: number; action_items: number }
 }
 
@@ -104,7 +107,19 @@ export interface SessionSnapshot {
   } | null
   /** Why post-meeting processing needs attention (status needs_attention). */
   attention?: string | null
+  /** Stenivo is asking whether the meeting has ended (M17). */
+  end_check?: EndCheck | null
+  /** This recording asks when the meeting seems over. */
+  end_detection?: boolean
   seq: number
+}
+
+export interface EndCheck {
+  reason: 'silence' | 'farewell'
+  /** Until the recording stops by itself, when the check arrived. */
+  seconds_left: number
+  /** Since anyone last spoke. */
+  silent_seconds: number
 }
 
 export interface TranscriptSegment {
@@ -397,6 +412,9 @@ export interface UserSettings {
   keep_raw_audio: boolean
   audio_retention_days: number | null
   meeting_retention_days: number | null
+  end_detection: boolean
+  end_silence_minutes: 5 | 10 | 15 | 30
+  end_countdown_minutes: 1 | 2 | 5
   theme: ThemePreference
 }
 

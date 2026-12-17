@@ -20,6 +20,7 @@ from stenivo.notes.service import NotesService
 from stenivo.secrets import Credentials, KeychainSecretStore, MemorySecretStore, SecretStore
 from stenivo.session.controller import SessionController, SourceFactory
 from stenivo.session.hub import EventHub
+from stenivo.session.notify import EndNotifier, MacNotifier
 from stenivo.session.power import KeepAwake, NoKeepAwake, default_keep_awake
 from stenivo.storage.action_items import ActionItemRepository
 from stenivo.storage.chat import ChatRepository
@@ -52,6 +53,7 @@ class Overrides:
     llm_factory: Callable[[UserSettings], LLMProvider] | None = None
     notes_poll_seconds: float | None = None
     keep_awake: KeepAwake | None = None
+    notifier: EndNotifier | None = None
 
 
 @dataclass(frozen=True)
@@ -78,6 +80,7 @@ class Services:
     prep: PrepService
     library_chat: LibraryChatService
     sessions: SessionController
+    notifier: EndNotifier
     recovered: tuple[str, ...]  # meetings found interrupted at startup
 
     @classmethod
@@ -168,6 +171,7 @@ class Services:
             settings=settings,
             provider_factory=provider_factory,
         )
+        notifier = o.notifier or MacNotifier(notify=env.notify_meeting_end)
         sessions = SessionController(
             env=env,
             store=session_store,
@@ -185,6 +189,7 @@ class Services:
             finalizer=finalizer,
             keep_awake=o.keep_awake
             or (default_keep_awake() if env.prevent_sleep else NoKeepAwake()),
+            notifier=notifier,
         )
         return cls(
             env=env,
@@ -209,6 +214,7 @@ class Services:
             prep=prep,
             library_chat=library_chat,
             sessions=sessions,
+            notifier=notifier,
             recovered=tuple(recovered),
         )
 
