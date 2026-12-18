@@ -122,3 +122,25 @@ class PrepBriefDraft(BaseModel):
     agenda: list[str] = Field(
         description="An optional short agenda for the next meeting, one item per entry."
     )
+
+
+class TopicTag(BaseModel):
+    """One topic for a finished meeting (M18)."""
+
+    ref: str | None = Field(
+        description='The ref of a listed topic that is the same subject, e.g. "t3"; else null.'
+    )
+    name: str = Field(description="A short name for the subject, 1 to 4 words.")
+    description: str = Field(
+        description="One line saying what the subject covers; empty when reusing a listed topic."
+    )
+    notes: list[str] = Field(description='The ids of the notes about it, e.g. ["n12"].')
+
+
+class TopicTags(BaseModel):
+    """A meeting's main topics (M18).
+
+    Untrusted until ``notes.topics`` has checked every ref and note id.
+    """
+
+    topics: list[TopicTag] = Field(description="1 to 5 topics, most discussed first.")

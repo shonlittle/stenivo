@@ -95,6 +95,15 @@ describe('SettingsPage', () => {
     )
   })
 
+  it('turns finding topics after each meeting off', async () => {
+    const { calls } = mockApi(routes())
+    renderPage()
+    const box = await screen.findByLabelText(/find topics after each meeting/i)
+    expect(box).toBeChecked()
+    await userEvent.click(box)
+    expect(patches(calls).at(-1)).toEqual({ find_topics: false })
+  })
+
   it('saves numbers on blur and rejects out-of-range values', async () => {
     const { calls } = mockApi(routes())
     renderPage()

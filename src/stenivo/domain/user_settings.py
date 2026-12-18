@@ -44,6 +44,8 @@ class UserSettings(BaseModel):
     end_detection: bool = True
     end_silence_minutes: Literal[5, 10, 15, 30] = 10
     end_countdown_minutes: Literal[1, 2, 5] = 2
+    # Recurring topics (M18): label each meeting with its topics after the summary
+    find_topics: bool = True
     # Appearance
     theme: Theme = "system"
 

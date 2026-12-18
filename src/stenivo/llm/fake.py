@@ -29,6 +29,8 @@ from stenivo.notes.schemas import (
     NotesDelta,
     PrepBriefDraft,
     PrepPoint,
+    TopicTag,
+    TopicTags,
 )
 
 Step = BaseModel | ProviderError | Callable[[str, str], BaseModel]
@@ -88,6 +90,9 @@ _MEETING = re.compile(r"<meeting>\n(.*?)\n</meeting>", re.DOTALL)
 _TITLE = re.compile(r"^Title: (.*)$", re.MULTILINE)
 _NOTES = re.compile(r"<notes>\n(.*?)\n</notes>", re.DOTALL)
 _EARLIER = re.compile(r"<earlier_meetings>\n(.*?)\n</earlier_meetings>", re.DOTALL)
+_TOPICS = re.compile(r"<topics_in_use>\n(.*?)\n</topics_in_use>", re.DOTALL)
+_WORD = re.compile(r"[^\W\d_]{4,}")
+_DEMO_SKIP = {"demo", "meeting", "with", "from", "about", "weekly", "sync", "call", "review"}
 
 
 _DEMO_KINDS = (
@@ -120,6 +125,8 @@ class DemoLLMProvider:
             return await self._followup(user, output_type)
         if output_type is PrepBriefDraft:
             return await self._prep(user, output_type)
+        if output_type is TopicTags:
+            return await self._topics(user, output_type)
         if output_type is ChatAnswer:
             return await self._chat(context, output_type)
         if output_type is SearchPlan:
@@ -240,6 +247,35 @@ class DemoLLMProvider:
             model="demo",
             usage=Usage(input_tokens=len(user) // 4, output_tokens=80),
             latency_ms=200,
+        )
+
+    async def _topics[T: BaseModel](self, user: str, output_type: type[T]) -> LLMResult[T]:
+        """One topic: a listed one whose name the meeting mentions, else a word of the title."""
+        listed = _TOPICS.search(user)
+        known = cast(list[dict[str, str]], json.loads(listed.group(1)) if listed else [])
+        found_title = _TITLE.search(user)
+        title = found_title.group(1) if found_title else ""
+        found = _NOTES.search(user)
+        notes = cast(list[dict[str, str]], json.loads(found.group(1)) if found else [])
+        text = " ".join([title, *(n.get("text", "") for n in notes)]).casefold()
+        cite = [notes[0]["id"]] if notes else []
+        reuse = next((t for t in known if t["name"].casefold() in text), None)
+        if reuse is not None:
+            tag = TopicTag(ref=reuse["ref"], name=reuse["name"], description="", notes=cite)
+        else:
+            words = [w for w in _WORD.findall(title) if w.casefold() not in _DEMO_SKIP]
+            tag = TopicTag(
+                ref=None,
+                name=words[0].capitalize() if words else "Demo topic",
+                description="Demo topic taken from the meeting title. Real topics need an API key.",
+                notes=cite,
+            )
+        await asyncio.sleep(0.1)
+        return LLMResult(
+            output=output_type.model_validate(TopicTags(topics=[tag]).model_dump()),
+            model="demo",
+            usage=Usage(input_tokens=len(user) // 4, output_tokens=40),
+            latency_ms=100,
         )
 
     async def _followup[T: BaseModel](self, user: str, output_type: type[T]) -> LLMResult[T]:

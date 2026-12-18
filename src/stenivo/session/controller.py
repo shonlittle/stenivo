@@ -67,6 +67,7 @@ from stenivo.domain.user_settings import UserSettings
 from stenivo.llm.base import ProviderError
 from stenivo.notes.finalize import Finalizer
 from stenivo.notes.service import NotesService
+from stenivo.notes.topics import TopicService
 from stenivo.session.hub import EventHub
 from stenivo.session.notify import EndNotifier, NoNotifier
 from stenivo.session.power import KeepAwake, NoKeepAwake, SleepDetector
@@ -177,6 +178,7 @@ class SessionController:
         keep_awake: KeepAwake | None = None,
         voices: SpeakerModelManager | None = None,
         notifier: EndNotifier | None = None,
+        topics: TopicService | None = None,
     ) -> None:
         self._env = env
         self._store = store
@@ -192,6 +194,7 @@ class SessionController:
         self._transcription_config = transcription_config
         self._notes = notes
         self._finalizer = finalizer
+        self._topics = topics
         self._keep_awake: KeepAwake = keep_awake or NoKeepAwake()
         self._notifier: EndNotifier = notifier or NoNotifier()
         self._auto_stops: set[asyncio.Task[None]] = set()
@@ -535,6 +538,9 @@ class SessionController:
                 "finalize_ms": round((time.monotonic() - started) * 1000),
             },
         )
+        if self._topics is not None:
+            # After the status change: finding topics never holds up or fails the meeting.
+            await self._topics.after_meeting(meeting_id)
 
     async def _end_finalize(self, meeting_id: str, *, failed: str | None) -> None:
         try:

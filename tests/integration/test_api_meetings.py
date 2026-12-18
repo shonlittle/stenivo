@@ -119,7 +119,7 @@ async def test_templates(client: httpx.AsyncClient, auth: Auth) -> None:
 async def test_settings_api(client: httpx.AsyncClient, auth: Auth) -> None:
     view = (await client.get("/api/settings", headers=auth)).json()
     assert view["values"]["theme"] == "system"
-    assert view["locked"] == []
+    assert view["locked"] == ["find_topics"]  # tests lock it off (conftest)
 
     ok = await client.patch("/api/settings", json={"theme": "dark"}, headers=auth)
     assert ok.json()["values"]["theme"] == "dark"

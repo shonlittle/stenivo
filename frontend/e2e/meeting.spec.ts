@@ -358,3 +358,36 @@ test('a meeting saved for later gets a prep brief from the last one, then starts
   await page.getByRole('button', { name: 'Stop' }).click()
   await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 })
 })
+
+test('two finished meetings on the same subject share a topic', async ({ page }) => {
+  // The demo provider names a topic from the title and reuses it when a title mentions it.
+  for (const title of ['E2E Zephyrcast kickoff', 'E2E Zephyrcast check-in']) {
+    await page.goto('/meetings/new')
+    await page.getByLabel('Title').fill(title)
+    await page.getByRole('button', { name: 'Start recording' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Before you record' })
+    await dialog.getByLabel(/participants know/i).check()
+    await dialog.getByRole('button', { name: 'Start recording' }).click()
+    await expect(page).toHaveURL(/\/meetings\/[\w-]+\/live$/)
+    await expect(
+      page.getByLabel('Transcript').getByText('Others', { exact: true }).first(),
+    ).toBeVisible({ timeout: 15_000 })
+    await page.getByRole('button', { name: 'Stop' }).click()
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 })
+    const chips = page.getByRole('group', { name: 'Topics' })
+    await expect(chips.getByRole('link', { name: 'Zephyrcast' })).toBeVisible({ timeout: 15_000 })
+  }
+
+  await page.getByRole('link', { name: 'Topics' }).click()
+  const row = page.getByRole('listitem').filter({ hasText: 'Zephyrcast' })
+  await expect(row).toContainText('2 meetings')
+  await row.getByRole('link', { name: 'Zephyrcast' }).click()
+  await expect(page.getByRole('heading', { name: 'Zephyrcast' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'E2E Zephyrcast kickoff' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'E2E Zephyrcast check-in' })).toBeVisible()
+
+  // History filters by the topic.
+  await page.getByRole('link', { name: 'Meeting History' }).click()
+  await page.getByRole('combobox', { name: 'Topic' }).selectOption({ label: 'Zephyrcast' })
+  await expect(page.getByRole('status')).toHaveText('2 meetings')
+})

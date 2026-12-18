@@ -30,6 +30,7 @@ from stenivo.api.routes import (
     session,
     system,
     templates,
+    topics,
     transcription,
 )
 from stenivo.api.routes import settings as settings_routes
@@ -122,6 +123,8 @@ def create_app(
         chat.router,
         followup.router,
         prep.router,
+        topics.router,
+        topics.meeting_router,
         library_chat.router,
         export.router,
         retention.router,

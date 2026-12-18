@@ -94,3 +94,21 @@ def test_stop_reason_downgrade_keeps_meetings_and_their_transcripts(tmp_path: Pa
         assert "last_speech_at" not in columns
         assert conn.execute("SELECT COUNT(*) FROM transcript_segments").fetchone() == (1,)
     dbmod.upgrade(path)
+
+
+def test_topics_downgrade_drops_only_its_tables(tmp_path: Path) -> None:
+    path = tmp_path / "stenivo.db"
+    dbmod.upgrade(path)
+    assert {"topics", "meeting_topics", "topic_scans"} <= objects(path, "table")
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "INSERT INTO meetings(id, title, meeting_type, mode, status, language, created_at, "
+            "updated_at, duration_ms, used_external_processing) VALUES "
+            "('m1', 'Sync', 'general', 'virtual', 'completed', 'en', '2026-12-17', "
+            "'2026-12-17', 0, 0)"
+        )
+    dbmod.downgrade(path, "0008")
+    assert not {"topics", "meeting_topics", "topic_scans"} & objects(path, "table")
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM meetings").fetchone() == (1,)
+    dbmod.upgrade(path)

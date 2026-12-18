@@ -6,6 +6,7 @@ import { Link, useSearchParams } from 'react-router'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { STATUS_LABELS, formatDateTime, formatDuration, meetingPath } from '../lib/format'
 import { deleteMeeting, listMeetings } from '../lib/meetings'
+import { listTopics } from '../lib/topics'
 import {
   MEETING_TYPES,
   type MeetingListItem,
@@ -58,6 +59,7 @@ export function HistoryPage() {
   const sort = params.get('sort') ?? ''
   const from = params.get('from') ?? ''
   const to = params.get('to') ?? ''
+  const topic = params.get('topic') ?? ''
   const page = Math.max(0, Number(params.get('page') ?? 0) || 0)
 
   const update = (changes: Record<string, string>) => {
@@ -86,11 +88,13 @@ export function HistoryPage() {
     status: (status || undefined) as MeetingStatus | undefined,
     date_from: dayBound(from, false),
     date_to: dayBound(to, true),
+    topic_id: topic ? Number(topic) : undefined,
     sort: sortField || undefined,
     order,
     limit: PAGE_SIZE,
     offset: page * PAGE_SIZE,
   }
+  const topics = useQuery({ queryKey: ['topics', 1], queryFn: () => listTopics(1) })
   const meetings = useQuery({
     queryKey: ['meetings', query],
     queryFn: () => listMeetings(query),
@@ -115,7 +119,7 @@ export function HistoryPage() {
   }
 
   const data = meetings.data
-  const filtered = Boolean(q || type || status || from || to)
+  const filtered = Boolean(q || type || status || from || to || topic)
   const pages = data ? Math.ceil(data.total / PAGE_SIZE) : 0
 
   return (
@@ -161,6 +165,21 @@ export function HistoryPage() {
             </option>
           ))}
         </select>
+        {(topics.data?.topics.length ?? 0) > 0 && (
+          <select
+            aria-label="Topic"
+            className={field}
+            value={topic}
+            onChange={(e) => update({ topic: e.target.value })}
+          >
+            <option value="">Any topic</option>
+            {topics.data?.topics.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+        )}
         <select
           aria-label="Sort"
           className={field}

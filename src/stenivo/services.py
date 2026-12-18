@@ -17,6 +17,7 @@ from stenivo.notes.finalize import Finalizer
 from stenivo.notes.followup import FollowupService
 from stenivo.notes.prep import PrepService
 from stenivo.notes.service import NotesService
+from stenivo.notes.topics import TopicService
 from stenivo.secrets import Credentials, KeychainSecretStore, MemorySecretStore, SecretStore
 from stenivo.session.controller import SessionController, SourceFactory
 from stenivo.session.hub import EventHub
@@ -34,6 +35,7 @@ from stenivo.storage.retention import RetentionService
 from stenivo.storage.sessions import SessionStore
 from stenivo.storage.settings_store import SettingsStore
 from stenivo.storage.templates import TemplateRepository
+from stenivo.storage.topics import TopicRepository
 from stenivo.storage.transcripts import TranscriptRepository
 from stenivo.transcription.base import Transcriber
 from stenivo.transcription.service import TranscriptionConfig
@@ -78,6 +80,7 @@ class Services:
     chat: ChatService
     followup: FollowupService
     prep: PrepService
+    topics: TopicService
     library_chat: LibraryChatService
     sessions: SessionController
     notifier: EndNotifier
@@ -164,6 +167,14 @@ class Services:
             settings=settings,
             provider_factory=provider_factory,
         )
+        topics = TopicService(
+            repo=TopicRepository(db),
+            meetings=meetings,
+            notes=notes_repo,
+            ledger=ledger,
+            settings=settings,
+            provider_factory=provider_factory,
+        )
         library_chat = LibraryChatService(
             threads=ThreadRepository(db),
             search=LibrarySearch(db),
@@ -190,6 +201,7 @@ class Services:
             keep_awake=o.keep_awake
             or (default_keep_awake() if env.prevent_sleep else NoKeepAwake()),
             notifier=notifier,
+            topics=topics,
         )
         return cls(
             env=env,
@@ -212,6 +224,7 @@ class Services:
             chat=chat,
             followup=followup,
             prep=prep,
+            topics=topics,
             library_chat=library_chat,
             sessions=sessions,
             notifier=notifier,
@@ -220,5 +233,6 @@ class Services:
 
     async def stop(self) -> None:
         await self.sessions.shutdown()
+        await self.topics.shutdown()
         await self.notes.shutdown()
         await self.db.close()

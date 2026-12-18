@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, expect, it } from 'vitest'
 
-import { mockApi } from '../test/api'
+import { TOPIC_LIST, mockApi } from '../test/api'
 import { HistoryPage } from './HistoryPage'
 
 const ITEM = {
@@ -114,5 +114,16 @@ describe('HistoryPage', () => {
     expect(await screen.findByText('Page 1 of 3')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Next' }))
     await waitFor(() => expect(listUrls(calls).at(-1)).toContain('offset=25'))
+  })
+
+  it('filters by topic', async () => {
+    const { calls } = mockApi({
+      'GET /meetings': { items: [ITEM], total: 1, limit: 25, offset: 0 },
+      'GET /topics': TOPIC_LIST,
+    })
+    renderPage()
+    await userEvent.selectOptions(await screen.findByLabelText('Topic'), 'Pricing change')
+    await waitFor(() => expect(listUrls(calls).some((u) => u.includes('topic_id=3'))).toBe(true))
+    expect(calls.some((c) => c.url === '/api/topics?min_meetings=1')).toBe(true)
   })
 })
