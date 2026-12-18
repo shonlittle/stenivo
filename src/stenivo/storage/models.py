@@ -305,6 +305,50 @@ class PrepBrief(Base):
     created_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
 
+class Topic(Base):
+    """A subject that comes up across meetings (M18, D44). Names are content: never logged."""
+
+    __tablename__ = "topics"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(60))
+    description: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class MeetingTopic(Base):
+    """A meeting tagged with a topic, by the AI or the user (M18, D44).
+
+    ``removed`` rows remember that the user took the topic off the meeting, so
+    a re-run never puts it back.
+    """
+
+    __tablename__ = "meeting_topics"
+
+    meeting_id: Mapped[str] = mapped_column(_meeting_fk(), primary_key=True)
+    topic_id: Mapped[int] = mapped_column(
+        ForeignKey("topics.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    note_ids_json: Mapped[list[int]] = mapped_column(JSON, default=list)
+    source: Mapped[str] = mapped_column(String(8))  # ai | user
+    removed: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class TopicScan(Base):
+    """The last time a meeting's topics were looked for (M18, D43)."""
+
+    __tablename__ = "topic_scans"
+
+    meeting_id: Mapped[str] = mapped_column(_meeting_fk(), primary_key=True)
+    status: Mapped[str] = mapped_column(String(8))  # done | failed
+    error: Mapped[str | None] = mapped_column(String(32), nullable=True)  # a ProviderError code
+    model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    prompt_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    scanned_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
 class ChatThread(Base):
     """A conversation across meetings (M12, D23). Titles and filters only; no content."""
 

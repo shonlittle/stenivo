@@ -9,6 +9,8 @@ import { NewMeetingPage } from './pages/NewMeetingPage'
 import { Placeholder } from './pages/Placeholder'
 import { SettingsPage } from './pages/SettingsPage'
 import { TemplatesPage } from './pages/TemplatesPage'
+import { TopicPage } from './pages/TopicPage'
+import { TopicsPage } from './pages/TopicsPage'
 
 export function App() {
   return (
@@ -20,6 +22,8 @@ export function App() {
         <Route path="meetings/:id" element={<MeetingPage />} />
         <Route path="meetings" element={<HistoryPage />} />
         <Route path="action-items" element={<ActionItemsPage />} />
+        <Route path="topics/:id" element={<TopicPage />} />
+        <Route path="topics" element={<TopicsPage />} />
         <Route path="ask/:threadId" element={<AskPage />} />
         <Route path="ask" element={<AskPage />} />
         <Route path="templates" element={<TemplatesPage />} />

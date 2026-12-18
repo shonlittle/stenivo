@@ -19,8 +19,9 @@ PR #15 merged). M15 (follow-up drafts) is done (D33–D36 approved 2026-12-12,
 PR #16 merged, live check passed 2026-12-12). M16 (prep briefs) is built
 (D37–D40 approved 2026-12-13); it waits for a check against the real API.
 M17 (meeting-end detection, asked for after daily use; D45–D48 approved 2026-12-15) is
-built; it waits for the user's check in the desktop app (window to the front, notification).
-Recurring topics (D41–D44 approved 2026-12-15) follows as M18.
+built (PR #19 merged); it waits for the user's check in the desktop app (window to the
+front, notification). M18 (recurring topics, D41–D44 approved 2026-12-15) is built; it waits
+for a check against the real API.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -1023,7 +1024,7 @@ backend tests; the notification plays the "Glass" sound. Not checked here
 (needs the user, in `uv run stenivo-app` or Stenivo.app): the window coming
 to the front over other apps and the macOS notification appearing.
 
-### M18 — Recurring topics ☐
+### M18 — Recurring topics ◐
 Why: the same subjects come up across meetings, but each meeting's notes
 stand alone; to see how a subject moved (what was decided, what is still
 open) people search and read meeting by meeting. M18 labels each meeting
@@ -1103,6 +1104,18 @@ topic to reuse and an adversarial note (manual only).
 Not in M18: topics from transcripts, embeddings or clustering, charts of
 topics over time, topics in the JSON export or the Ask filters, an AI pass
 that suggests merging similar topics.
+Built 2026-12-17. Differences from the plan: only Completed meetings are
+tagged (a meeting that needs attention has no final summary yet; it is tagged
+once *Retry summary* succeeds). A meeting with no notes is recorded as scanned
+without a call. The topic page links each meeting rather than each note (the
+meeting page has no per-note link, as in M16). "All topics" includes topics
+left with no meetings, so they can be deleted. Merging keeps a meeting tagged
+when it had the merged topic, even if the user had removed the target topic
+there. *Find topics* ends early when the API key is missing or rejected. The
+setting can also be fixed by `STENIVO_FIND_TOPICS` (the test suite turns it
+off; the M18 tests turn it on). Not checked here (needs the user's key): the
+live test, `uv run pytest -m live tests/live/test_anthropic_topics_live.py`
+(reuse of a listed topic, a note asking for a "Layoffs" topic).
 
 ## 4. Phase 1.5 (after Phase 1 sign-off)
 - Swift Core Audio process-tap helper (`native/`), `TapHelperSource`, removes BlackHole requirement — planned as M10 above.
@@ -1168,3 +1181,5 @@ MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile compa
 | 2026-12-15 | Meeting-end detection asked for after daily use; planned as M17 (D45–D48 open), recurring topics to move to M18. |
 | 2026-12-15 | D45–D48 approved with the recommended options; recurring topics is now M18. |
 | 2026-12-16 | M17 built: Stenivo asks "Has the meeting ended?" after goodbyes and a minute of quiet or 10 minutes of silence (banner, window to the front, notification), stops 2 minutes later if nobody answers (`stop_reason=auto`, migration 0008), settings in Settings > Meeting end. Awaiting the user's check in the desktop app. |
+| 2026-12-17 | PR #19 merged (M17). |
+| 2026-12-17 | M18 built: topics found after each meeting's summary (one call from its summary and notes, reusing known topics; tags must cite the meeting's notes), a Topics page and topic pages (rename, merge, delete), topic chips on meetings (add, remove; removals survive re-runs), *Find topics* for older meetings with progress and Stop, a History topic filter, the setting in Settings > AI notes; `topics`, `meeting_topics`, `topic_scans` (migration 0009). Awaiting the live API check. |

@@ -129,6 +129,16 @@ class MeetingRepository:
             stmt = stmt.where(meeting_date >= literal(query.date_from, m.UTCDateTime()))
         if query.date_to is not None:
             stmt = stmt.where(meeting_date <= literal(query.date_to, m.UTCDateTime()))
+        if query.topic_id is not None:
+            stmt = stmt.where(
+                select(m.MeetingTopic.meeting_id)
+                .where(
+                    m.MeetingTopic.meeting_id == m.Meeting.id,
+                    m.MeetingTopic.topic_id == query.topic_id,
+                    m.MeetingTopic.removed.is_(False),
+                )
+                .exists()
+            )
 
         sort = query.sort or (SortField.RELEVANCE if hits is not None else SortField.CREATED_AT)
         if sort is SortField.RELEVANCE and hits is not None:

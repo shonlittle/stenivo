@@ -15,6 +15,7 @@ import { LevelMeter } from '../components/LevelMeter'
 import { ManualNotes } from '../components/ManualNotes'
 import { PeoplePanel } from '../components/PeoplePanel'
 import { PrepPanel } from '../components/PrepPanel'
+import { TopicChips } from '../components/TopicChips'
 import { RecordingBadge, SessionControls } from '../components/SessionControls'
 import { TranscriptView } from '../components/TranscriptView'
 import { useLiveMeeting } from '../hooks/useLiveMeeting'
@@ -303,6 +304,12 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
           )}
         </div>
       </header>
+
+      {status === 'completed' && (
+        <div className="border-b border-border px-4 py-1.5">
+          <TopicChips meetingId={meeting.id} />
+        </div>
+      )}
 
       <div className="space-y-1 px-4 pt-2 empty:hidden">
         {recording && state.endCheck && (

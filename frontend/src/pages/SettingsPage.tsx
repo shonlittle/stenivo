@@ -308,6 +308,22 @@ export function SettingsPage() {
         </div>
         <Hint>More frequent updates cost more tokens; the final summary is unaffected.</Hint>
         <DefaultTemplate {...props} />
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={values.find_topics}
+            disabled={locked.has('find_topics')}
+            onChange={(e) => void quietSave({ find_topics: e.target.checked })}
+          />
+          <span>
+            <span className="font-medium">Find topics after each meeting</span>
+            <span className="block text-xs text-muted">
+              One small AI call per meeting labels it with its main topics, from its summary and
+              notes, so you can follow a subject across meetings on the Topics page.
+            </span>
+          </span>
+        </label>
       </Section>
 
       <Section title="Retention" description="Everything is stored only on this Mac.">

@@ -123,6 +123,7 @@ class MeetingQuery(_Model):
     status: MeetingStatus | None = None
     date_from: datetime | None = None
     date_to: datetime | None = None
+    topic_id: int | None = None  # meetings tagged with this topic (M18)
     sort: SortField | None = None  # default: relevance with q, else created_at
     order: SortOrder = SortOrder.DESC
     limit: int = Field(default=50, ge=1, le=200)
