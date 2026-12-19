@@ -388,6 +388,7 @@ export interface MeetingQuery {
   status?: MeetingStatus
   date_from?: string
   date_to?: string
+  topic_id?: number
   sort?: SortField
   order?: 'asc' | 'desc'
   limit?: number
@@ -415,6 +416,7 @@ export interface UserSettings {
   end_detection: boolean
   end_silence_minutes: 5 | 10 | 15 | 30
   end_countdown_minutes: 1 | 2 | 5
+  find_topics: boolean
   theme: ThemePreference
 }
 
@@ -550,4 +552,81 @@ export interface PrepState {
   busy: boolean
   ready: boolean
   reason: string | null
+}
+
+// ------------------------------------------------------------ topics (M18)
+
+export type TopicSource = 'ai' | 'user'
+
+export interface TopicSummary {
+  id: number
+  name: string
+  description: string
+  meetings: number
+  last_date: string | null
+}
+
+export interface FailedScan {
+  meeting_id: string
+  meeting_title: string
+  error: string | null
+  scanned_at: string
+}
+
+export interface BackfillStatus {
+  running: boolean
+  done: number
+  total: number
+  failed: number
+  stopped: boolean
+  message: string | null
+}
+
+export interface TopicList {
+  topics: TopicSummary[]
+  hidden: number
+  untagged: number
+  failed: FailedScan[]
+  backfill: BackfillStatus
+}
+
+export interface TopicNote {
+  note_id: number
+  kind: NoteKind
+  text: string
+  owner: string | null
+  due_date: string | null
+  due_text: string | null
+  status: ActionStatus | null
+  resolution: string | null
+}
+
+export interface TopicMeeting {
+  id: string
+  title: string
+  when: string
+  source: TopicSource
+  decisions: TopicNote[]
+  open_questions: TopicNote[]
+  action_items: TopicNote[]
+}
+
+export interface TopicDetail {
+  id: number
+  name: string
+  description: string
+  meetings: TopicMeeting[]
+}
+
+export interface MeetingTopic {
+  id: number
+  name: string
+  source: TopicSource
+}
+
+export interface MeetingTopics {
+  meeting_id: string
+  topics: MeetingTopic[]
+  scan: { status: 'done' | 'failed'; error: string | null; scanned_at: string } | null
+  busy: boolean
 }

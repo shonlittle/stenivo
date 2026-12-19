@@ -77,6 +77,7 @@ export const SETTINGS = {
     end_detection: true,
     end_silence_minutes: 10,
     end_countdown_minutes: 2,
+    find_topics: true,
     theme: 'system',
   },
   locked: [] as string[],
@@ -150,3 +151,19 @@ export const TEMPLATES = [
     },
   },
 ]
+
+export const TOPIC_LIST = {
+  topics: [
+    {
+      id: 3,
+      name: 'Pricing change',
+      description: 'Moving to per-seat pricing.',
+      meetings: 2,
+      last_date: '2026-12-16T10:00:00Z',
+    },
+  ],
+  hidden: 1,
+  untagged: 0,
+  failed: [],
+  backfill: { running: false, done: 0, total: 0, failed: 0, stopped: false, message: null },
+}

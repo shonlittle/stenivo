@@ -59,6 +59,7 @@ def settings(tmp_path: Path, frontend_dist: Path) -> Settings:
         secret_store="memory",
         prevent_sleep=False,  # don't change the developer's power settings
         notify_meeting_end=False,  # no macOS notifications from tests
+        find_topics=False,  # scripted LLM tests don't expect the topics call (M18 tests opt in)
         tap_helper=tmp_path / "no-tap-helper",  # tests never record this Mac's audio
     )
 

@@ -23,10 +23,11 @@ def test_shared_defaults_agree_with_env_settings() -> None:
         assert getattr(user, field) == getattr(env, field), field
 
 
-async def test_defaults_and_nothing_locked(services: Services) -> None:
+async def test_defaults_and_only_the_test_lock(services: Services) -> None:
     view = await services.settings.get()
-    assert view.values == UserSettings()
-    assert view.locked == []
+    # The shared test settings lock topics off (conftest); everything else is the default.
+    assert view.values == UserSettings(find_topics=False)
+    assert view.locked == ["find_topics"]
 
 
 async def test_update_persists_and_null_resets(services: Services) -> None:
@@ -47,7 +48,7 @@ async def test_rejects_unknown_and_invalid(services: Services) -> None:
         await services.settings.update({"notes_interval_seconds": 1})
     with pytest.raises(ValueError, match="incremental_model"):
         await services.settings.update({"incremental_model": "Bad Model!"})
-    assert (await services.settings.get()).values == UserSettings()
+    assert (await services.settings.get()).values == UserSettings(find_topics=False)
 
 
 async def test_environment_locks_fields(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

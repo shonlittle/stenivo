@@ -122,6 +122,10 @@ class Settings(BaseSettings):
     # Shortens every end-detection wait (silence, countdown); tests only.
     end_timing_scale: float = Field(default=1.0, gt=0, le=1)
 
+    # --- Recurring topics (M18) ---------------------------------------------
+    # Label each meeting with its topics after the summary (also a user setting).
+    find_topics: bool = True
+
     @field_validator("host")
     @classmethod
     def _loopback_only(cls, value: str) -> str:

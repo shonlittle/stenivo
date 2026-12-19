@@ -8,6 +8,7 @@ import {
   PanelLeftOpen,
   Pin,
   Settings,
+  Tags,
 } from 'lucide-react'
 import { useState } from 'react'
 import { NavLink, Outlet } from 'react-router'
@@ -22,6 +23,7 @@ const NAV = [
   { to: '/meetings/new', label: 'New Meeting', icon: Mic },
   { to: '/meetings', label: 'Meeting History', icon: History, end: true },
   { to: '/action-items', label: 'Action items', icon: ListChecks },
+  { to: '/topics', label: 'Topics', icon: Tags },
   { to: '/ask', label: 'Ask', icon: MessagesSquare },
   { to: '/templates', label: 'Templates', icon: LayoutTemplate },
   { to: '/settings', label: 'Settings', icon: Settings },

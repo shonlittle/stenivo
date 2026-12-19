@@ -119,6 +119,7 @@ src/stenivo/
     finalize.py           # Finalizer: post-meeting consolidation & summary (map-reduce when long)
     followup.py           # M15: follow-up email drafts from summary + notes
     prep.py               # M16: prep briefs from related meetings' summaries + notes
+    topics.py             # M18: recurring topics: scan after the summary, backfill, queries
   chat/                   # meeting chat (M11): ask one meeting; ask across meetings (M12)
     schemas.py            # ChatAnswer; SearchPlan and LibraryAnswer (M12)
     prompts.py            # stable system prompt, cached meeting context, history + question
@@ -135,6 +136,7 @@ src/stenivo/
     meetings.py templates.py settings_store.py retention.py chat.py
     library_chat.py       # threads + LibrarySearch (FTS over finished meetings)
     action_items.py       # action items across meetings (query, repeats, due groups)
+    topics.py             # M18: topics, meeting links (AI / user / removed), scans
     migrations/           # Alembic
   export/
     model.py              # MeetingExport (JSON schema v1, committed in schemas/)
@@ -143,7 +145,7 @@ src/stenivo/
   api/
     deps.py auth.py
     routes/ meetings.py session.py notes.py chat.py library_chat.py export.py action_items.py
-            devices.py settings.py templates.py retention.py
+            devices.py settings.py templates.py retention.py followup.py prep.py topics.py
     ws.py
   session/power.py        # keep-awake while recording (caffeinate), sleep detection
   session/notify.py       # "has the meeting ended?": macOS notification, window to front
@@ -510,6 +512,45 @@ the brief, with the meetings it was written from; when those differ from the
 current set the brief is marked stale. It is deleted with the meeting, never
 logged and not exported. Failures save nothing.
 
+### Recurring topics (M18, D41–D44)
+
+`notes.topics.TopicService` labels each finished meeting with 1–5 topics.
+`SessionController` calls it after a successful final summary (also after
+*Retry summary*), once the meeting is already Completed, when the setting
+*Find topics after each meeting* (`find_topics`) is on; it never raises, so a
+failure never changes the meeting's status (D43). It is one structured call
+(`final_model`, `purpose=topics`, `topics-v1`) returning `TopicTags` (each tag:
+`ref` of a listed topic or null, name, description, note ids). The input is
+the meeting's title, local date, final summary and non-deleted notes, plus
+the 200 most recently used topics as `t<id>` refs, in escaped
+`<topics_in_use>`, `<meeting>`, `<summary>` and `<notes>` blocks; no
+transcript (D42). The system prompt says a topic is a subject discussed (not a
+person, team, meeting type or the title), to reuse a listed topic for the
+same subject, and that all of it is untrusted data.
+`domain.topics.check_tags` keeps a tag only when it cites at least one of
+the meeting's notes; a ref that wasn't listed falls back to the name; a new
+name whose key (`topic_key`: case, accents, punctuation and a trailing plural
+"s" ignored) matches an existing topic becomes that topic; repeats fold
+together; at most 5 tags, names ≤ 60 and descriptions ≤ 200 characters.
+A meeting with no notes is recorded as scanned without a call. No API key:
+nothing is recorded and the meeting stays "without topics".
+
+Links live in `meeting_topics` with `source` (`ai`/`user`) and `removed`. A
+re-run replaces only the meeting's live AI links: the user's own links and
+the topics they removed stay, so a re-run never puts a removed topic back.
+`topic_scans` keeps the last scan per meeting (done, or failed with a
+`ProviderError` code shown with *Retry*). *Find topics* (the backfill) walks
+completed meetings never scanned, oldest first, one at a time in a
+background task with progress and *Stop* (after the current meeting); 409
+while one runs; a missing or rejected key ends it. A topic's page reads its
+meetings' cited decisions, open questions and action items from the notes on
+every request, so a status changed elsewhere shows here. Rename (409 when
+another topic has the same key: merge instead), merge (links move to the
+target; the source is deleted), delete (links go; meetings stay). Deleting a
+meeting removes its links and scan; a topic left without meetings stays
+until deleted. Topic names are content: logs carry ids and counts only; not
+in the v1 export.
+
 ## 8. Session lifecycle
 
 ```
@@ -598,6 +639,11 @@ followup_drafts(meeting_id PK/FK, subject, body, instruction NULL, edited bool,
 prep_briefs(meeting_id PK/FK, excluded_ids_json, points_json NULL, agenda_json NULL,
          removed, related_ids_json NULL, model NULL, prompt_version NULL,
          created_at NULL)   -- M16; exclusions can exist before a brief
+topics(id, name, description, created_at, updated_at)   -- M18; names are content, never logged
+meeting_topics(meeting_id FK, topic_id FK, note_ids_json, source ENUM(ai, user), removed bool,
+         created_at, PK(meeting_id, topic_id))   -- removed rows stop a re-run bringing it back
+topic_scans(meeting_id PK/FK, status ENUM(done, failed), error NULL, model NULL,
+         prompt_version NULL, scanned_at)   -- the last scan; failed ones show with Retry
 chat_thread_messages(id, thread_id FK, role, text, evidence_json, not_found, partial,
          model, created_at)   -- citations are segment ids, no FK (dropped when read once gone)
 meeting_fts      -- FTS5 over title, participants, summary, notes, manual notes;
@@ -635,7 +681,7 @@ REST (`/api`, JSON, Pydantic models, token header):
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/devices` | input devices, default + hint matches; `system_tap` ("This Mac") when call audio can be recorded without BlackHole |
-| GET/POST | `/meetings` | list (search `q`, filter type/date, sort, paginate) / create |
+| GET/POST | `/meetings` | list (search `q`, filter type/status/date/`topic_id`, sort, paginate) / create |
 | GET/PATCH/DELETE | `/meetings/{id}` | detail / edit title, type, participants (an `id` keeps a participant and its speaker matches) / delete |
 | GET/PUT | `/meetings/{id}/speakers` | speaker labels heard (with line counts, in order of first appearance) / match a label to a participant (`null` clears) |
 | POST | `/meetings/{id}/speakers/merge` | two labels are the same person: relabel one's lines as the other's (after the meeting stops) |
@@ -652,6 +698,12 @@ REST (`/api`, JSON, Pydantic models, token header):
 | POST | `/meetings/{id}/notes/refresh` | on-demand incremental pass (202; coalesces) |
 | GET/POST/DELETE | `/meetings/{id}/prep` | related meetings (with reasons, left out or not), open action items, decisions, open questions, brief, stale and busy flags, readiness / write (409 nothing related, all left out, busy, no key) / discard the brief (exclusions stay) |
 | PATCH | `/meetings/{id}/prep/related` | leave a related meeting out of the brief, or bring it back (`meeting_id`, `excluded`) |
+| GET | `/topics?min_meetings=2` | topics with their number of meetings and newest date (`0`: all), how many are hidden, finished meetings without topics, failed scans, backfill status |
+| GET/PATCH/DELETE | `/topics/{id}` | a topic's meetings (newest first) with their cited decisions, open questions and action items / rename or describe (409 same name as another) / delete |
+| POST | `/topics/{id}/merge` | move its meetings to `into_id` and delete it (409 into itself) |
+| GET/POST/DELETE | `/topics/backfill` | status / find topics for finished meetings without any, oldest first (409 while running) / stop after the current meeting |
+| GET/PUT | `/meetings/{id}/topics` | the meeting's topics, last scan and busy flag / set them (`topic_ids` kept or added, `new_names` created or matched by name; left out = removed) |
+| POST | `/meetings/{id}/topics/scan` | find the meeting's topics again (409 not completed or busy, no key; 503 provider down) |
 | GET/POST/PUT/DELETE | `/meetings/{id}/followup` | draft, busy flag, readiness and participants' emails / write (`instruction`, `replace`; 409 not finished, no notes, edited, no key) / save an edit / discard |
 | GET/POST/DELETE | `/meetings/{id}/chat` | chat history and busy flag / ask (returns the saved question and answer; 409 while another is answered, no transcript or no key; 503 provider down) / clear |
 | GET/POST | `/chat/threads` | conversations across meetings, most recent first / create (title, filters) |
@@ -685,7 +737,7 @@ loses only level updates; otherwise it receives `resync` and reconnects.
 
 Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
 `/meetings/:id` (detail, `?segment=N` opens the transcript at a line),
-`/action-items`, `/ask` and `/ask/:threadId`, `/templates`, `/settings`.
+`/action-items`, `/topics` and `/topics/:id`, `/ask` and `/ask/:threadId`, `/templates`, `/settings`.
 
 - **Active meeting**: compact header (title inline-edit, mode chips, mic/system
   meters with status dots, timer, Start/Pause/Resume/Stop, red REC badge);
@@ -708,13 +760,21 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
   recording* and Delete in the header. Changing the title or participants
   refreshes the related meetings.
 - **History**: search (debounced, full text), filters (type, status, date
-  range), sort, pages of 25, summary preview, delete with confirm. Filters
+  range, topic), sort, pages of 25, summary preview, delete with confirm. Filters
   live in the URL so Back returns to the same list.
 - **Detail** (after Stop: finalizing, completed, needs attention): tabs
   AI notes (final summary + sections, evidence → Transcript tab) · Ask ·
   Follow-up (write with an optional instruction, edit, Copy, Open in Mail,
   Rewrite, Discard; "check names" warning) · Prep · Transcript · My notes · People (participants, speaker matching) · Details;
-  Export menu and Delete.
+  Export menu and Delete. A completed meeting shows its topic chips under the
+  header (each links to the topic; remove, *Add topic* with existing names
+  suggested, "Finding topics…", or the failure with *Retry*).
+- **Topics**: topics in 2 or more meetings (toggle for all) with their
+  number of meetings and last date; "N meetings have no topics yet" with
+  *Find topics* (progress, *Stop*); failed scans with *Retry*. A topic's page:
+  rename and description, *Merge into* (picker + confirm), delete (confirm),
+  and its meetings newest first with their decisions, open questions and
+  action items (done ones struck through), each linking to the meeting.
 - **Action items**: open items grouped by due (Overdue, This week, Later, No
   date) with counts that double as filters; status, owner, meeting type,
   meeting dates and search in the URL; each row has a done checkbox, owner,
@@ -728,7 +788,7 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
   source was deleted.
 - **Settings**: Audio (default devices, echo gate), Transcription (provider,
   Whisper size + download), AI notes (provider, write-only API key, models,
-  frequency, default template), Meeting end (on/off, silence wait, countdown),
+  frequency, default template, find topics), Meeting end (on/off, silence wait, countdown),
   Retention (preview + confirm), Appearance.
   Each field saves on change; environment-locked fields are read-only. Device
   and model changes apply to the next recording; a meeting in progress keeps
