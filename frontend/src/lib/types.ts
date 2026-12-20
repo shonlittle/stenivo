@@ -56,6 +56,11 @@ export interface MeetingDetail {
   /** How recording ended: "auto" when nobody answered "has the meeting ended?" (M17). */
   stop_reason?: 'user' | 'auto' | null
   last_speech_at?: string | null
+  /** M19: the calendar event it was made from. */
+  calendar_event_id?: string | null
+  scheduled_start?: string | null
+  scheduled_end?: string | null
+  join_url?: string | null
   counts: { transcript_segments: number; notes: number; action_items: number }
 }
 
@@ -65,7 +70,59 @@ export interface MeetingCreate {
   mode: RecordingMode
   /** Omitted: the type's built-in template (or the default for General/Custom). */
   template_id?: string
-  participants: { display_name: string }[]
+  participants: { display_name: string; email?: string }[]
+  /** The calendar event picked on New meeting (M19). */
+  event?: CalendarLink
+}
+
+// --- Upcoming meetings from the calendar (M19) ---------------------------------
+
+export type CalendarAccess = 'not_asked' | 'granted' | 'denied' | 'restricted' | 'unavailable'
+
+export interface CalendarInfo {
+  id: string
+  title: string
+  color: string | null
+  account: string | null
+}
+
+export interface CalendarState {
+  enabled: boolean
+  status: CalendarAccess
+  /** Empty unless access is granted. */
+  calendars: CalendarInfo[]
+  /** Empty = every calendar. */
+  selected_ids: string[]
+}
+
+export interface Attendee {
+  name: string
+  email: string | null
+  me: boolean
+}
+
+export interface UpcomingEvent {
+  id: string
+  calendar_id: string
+  title: string
+  start: string
+  end: string
+  day: 'now' | 'today' | 'tomorrow'
+  attendees: Attendee[]
+  join_url: string | null
+}
+
+export interface UpcomingList {
+  events: UpcomingEvent[]
+  /** Set when the calendar wasn't read. */
+  reason: 'off' | 'not_asked' | 'denied' | 'restricted' | 'unavailable' | 'error' | null
+}
+
+export interface CalendarLink {
+  event_id: string
+  start: string
+  end: string
+  join_url?: string | null
 }
 
 export interface DeviceInfo {
@@ -417,6 +474,8 @@ export interface UserSettings {
   end_silence_minutes: 5 | 10 | 15 | 30
   end_countdown_minutes: 1 | 2 | 5
   find_topics: boolean
+  calendar_enabled: boolean
+  calendar_ids: string[]
   theme: ThemePreference
 }
 

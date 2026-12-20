@@ -6,8 +6,9 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from stenivo.domain.calendar import CalendarLink, is_video_link
 from stenivo.domain.enums import MeetingStatus, MeetingType, RecordingMode
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -45,6 +46,17 @@ class MeetingCreate(_Model):
     template_id: str | None = None  # default: the type's built-in (D27)
     language: Annotated[str, StringConstraints(pattern=r"^[a-z]{2,3}(-[A-Z]{2})?$")] = "en"
     participants: list[ParticipantIn] = Field(default=[], max_length=MAX_PARTICIPANTS)
+    # The calendar event picked on New meeting (M19); title and people come above.
+    event: CalendarLink | None = None
+
+    @model_validator(mode="after")
+    def _check_event(self) -> MeetingCreate:
+        if self.event is not None:
+            if self.event.end <= self.event.start:
+                raise ValueError("event must end after it starts")
+            if self.event.join_url is not None and not is_video_link(self.event.join_url):
+                raise ValueError("join_url must be a Zoom, Google Meet, Teams or Webex https link")
+        return self
 
 
 class MeetingUpdate(_Model):
@@ -101,6 +113,11 @@ class MeetingDetail(_Model):
     # M17: "auto" when Stenivo stopped it because nobody answered; None before M17.
     stop_reason: Literal["user", "auto"] | None = None
     last_speech_at: datetime | None = None
+    # M19: the calendar event it was made from (None otherwise).
+    calendar_event_id: str | None = None
+    scheduled_start: datetime | None = None
+    scheduled_end: datetime | None = None
+    join_url: str | None = None
     counts: MeetingCounts
 
 

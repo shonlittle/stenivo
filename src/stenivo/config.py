@@ -126,6 +126,12 @@ class Settings(BaseSettings):
     # Label each meeting with its topics after the summary (also a user setting).
     find_topics: bool = True
 
+    # --- Upcoming meetings (M19) ---------------------------------------------
+    # eventkit: the Mac's Calendar; fake: two demo events (demo, e2e tests); off: none.
+    calendar: Literal["eventkit", "fake", "off"] = "eventkit"
+    # Show the Upcoming list (also a user setting, off until the user turns it on).
+    calendar_enabled: bool = False
+
     @field_validator("host")
     @classmethod
     def _loopback_only(cls, value: str) -> str:

@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 ModelId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9.\-]{1,99}$")]
 Theme = Literal["system", "light", "dark"]
+CalendarId = Annotated[str, StringConstraints(min_length=1, max_length=300)]
 
 
 class UserSettings(BaseModel):
@@ -46,6 +47,9 @@ class UserSettings(BaseModel):
     end_countdown_minutes: Literal[1, 2, 5] = 2
     # Recurring topics (M18): label each meeting with its topics after the summary
     find_topics: bool = True
+    # Upcoming meetings (M19): read the Mac's Calendar; no ids = every calendar
+    calendar_enabled: bool = False
+    calendar_ids: list[CalendarId] = Field(default=[], max_length=500)
     # Appearance
     theme: Theme = "system"
 

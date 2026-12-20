@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, expect, it } from 'vitest'
 
-import { APP_INFO, DEVICES, SETTINGS, TEMPLATES, mockApi } from '../test/api'
+import { APP_INFO, DEVICES, SETTINGS, TEMPLATES, UPCOMING, mockApi } from '../test/api'
 import { NewMeetingPage } from './NewMeetingPage'
 
 function renderPage() {
@@ -208,5 +208,118 @@ describe('NewMeetingPage', () => {
     await userEvent.selectOptions(within(choice).getByLabelText('Template'), 'job_interview')
     await userEvent.selectOptions(screen.getByLabelText('Type'), 'standup')
     expect(within(choice).getByText('Stand-up')).toBeInTheDocument()
+  })
+
+  describe('upcoming meetings from the calendar (M19)', () => {
+    const CALENDAR_ON = { ...SETTINGS, values: { ...SETTINGS.values, calendar_enabled: true } }
+
+    it('lists nothing and asks nothing while the calendar is off', async () => {
+      const { calls } = mockApi({
+        'GET /info': APP_INFO,
+        'GET /devices': DEVICES,
+        'GET /settings': SETTINGS,
+        'GET /transcription': READY,
+      })
+      renderPage()
+      await screen.findByDisplayValue('Built-in Mic (default)')
+      expect(screen.queryByRole('heading', { name: 'Upcoming' })).not.toBeInTheDocument()
+      expect(calls.some((c) => c.url.includes('/calendar'))).toBe(false)
+    })
+
+    it('picking an event fills the form and saves it with emails and the schedule', async () => {
+      const { calls } = mockApi({
+        'GET /info': APP_INFO,
+        'GET /devices': DEVICES,
+        'GET /settings': CALENDAR_ON,
+        'GET /transcription': READY,
+        'GET /calendar/upcoming': UPCOMING,
+        'POST /meetings': { id: 'm1' },
+      })
+      renderPage()
+      expect(await screen.findByRole('heading', { name: 'Upcoming' })).toBeInTheDocument()
+      expect(screen.getByText('Happening now')).toBeInTheDocument()
+      expect(screen.getByText('Tomorrow')).toBeInTheDocument()
+      expect(screen.queryByText('Later today')).not.toBeInTheDocument()
+      const sync = screen.getByRole('button', { name: /Zephyrcast weekly sync/ })
+      expect(within(sync).getByText('2 people')).toBeInTheDocument()
+      expect(within(sync).getByLabelText('Has a video link')).toBeInTheDocument()
+
+      await userEvent.click(sync)
+      expect(sync).toHaveAttribute('aria-pressed', 'true')
+      expect(screen.getByLabelText('Title')).toHaveValue('Zephyrcast weekly sync')
+      expect(screen.getByLabelText('Participants')).toHaveValue('Ada Park, Ravi Shah, Me')
+      expect(screen.getByRole('status')).toHaveTextContent('From your calendar:')
+
+      // The user drops someone; the rest keep their emails.
+      await userEvent.clear(screen.getByLabelText('Participants'))
+      await userEvent.type(screen.getByLabelText('Participants'), 'Ada Park, Me, Lee')
+      await userEvent.click(screen.getByRole('button', { name: 'Save for later' }))
+      await screen.findByText('draft page')
+      const create = calls.find((c) => c.method === 'POST' && c.url === '/api/meetings')
+      expect(create?.body).toEqual({
+        title: 'Zephyrcast weekly sync',
+        meeting_type: 'general',
+        mode: 'virtual',
+        participants: [
+          { display_name: 'Ada Park', email: 'ada@example.com' },
+          { display_name: 'Me' },
+          { display_name: 'Lee' },
+        ],
+        event: {
+          event_id: 'sync@1',
+          start: '2026-12-19T17:50:00Z',
+          end: '2026-12-19T18:20:00Z',
+          join_url: 'https://zoom.us/j/5550100?pwd=demo',
+        },
+      })
+    })
+
+    it('clear forgets the event', async () => {
+      const { calls } = mockApi({
+        'GET /info': APP_INFO,
+        'GET /devices': DEVICES,
+        'GET /settings': CALENDAR_ON,
+        'GET /transcription': READY,
+        'GET /calendar/upcoming': UPCOMING,
+        'POST /meetings': { id: 'm1' },
+      })
+      renderPage()
+      await userEvent.click(await screen.findByRole('button', { name: /Pricing review/ }))
+      await userEvent.click(screen.getByRole('button', { name: 'Clear' }))
+      expect(screen.getByLabelText('Title')).toHaveValue('')
+      expect(screen.queryByText(/From your calendar/)).not.toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Save for later' }))
+      await screen.findByText('draft page')
+      const create = calls.find((c) => c.method === 'POST' && c.url === '/api/meetings')
+      expect(create?.body).not.toHaveProperty('event')
+    })
+
+    it('says how to allow access when macOS has not', async () => {
+      mockApi({
+        'GET /info': APP_INFO,
+        'GET /devices': DEVICES,
+        'GET /settings': CALENDAR_ON,
+        'GET /transcription': READY,
+        'GET /calendar/upcoming': { events: [], reason: 'denied' },
+      })
+      renderPage()
+      expect(await screen.findByText(/Calendar access is turned off/)).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Calendar settings' })).toHaveAttribute(
+        'href',
+        '/settings#calendar',
+      )
+    })
+
+    it('says when the day is free', async () => {
+      mockApi({
+        'GET /info': APP_INFO,
+        'GET /devices': DEVICES,
+        'GET /settings': CALENDAR_ON,
+        'GET /transcription': READY,
+        'GET /calendar/upcoming': { events: [], reason: null },
+      })
+      renderPage()
+      expect(await screen.findByText(/Nothing else on your calendar/)).toBeInTheDocument()
+    })
   })
 })

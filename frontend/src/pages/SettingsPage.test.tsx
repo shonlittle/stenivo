@@ -6,6 +6,13 @@ import { describe, expect, it } from 'vitest'
 import { APP_INFO, DEVICES, GENERAL, RETENTION, SETTINGS, mockApi } from '../test/api'
 import { SettingsPage } from './SettingsPage'
 
+const CALENDAR_NOT_ASKED = { enabled: false, status: 'not_asked', calendars: [], selected_ids: [] }
+const CALENDARS = [
+  { id: 'work', title: 'Work', color: '#3b82f6', account: 'iCloud' },
+  { id: 'home', title: 'Home', color: null, account: 'iCloud' },
+  { id: 'team', title: 'Team', color: null, account: 'Exchange' },
+]
+
 const READY = { provider: 'faster-whisper', is_local: true, model: 'base', state: 'ready' }
 
 function routes(overrides: Record<string, unknown> = {}) {
@@ -22,6 +29,7 @@ function routes(overrides: Record<string, unknown> = {}) {
     'GET /settings': SETTINGS,
     'GET /retention': RETENTION,
     'GET /templates': [GENERAL],
+    'GET /calendar': CALENDAR_NOT_ASKED,
     'PATCH /settings': (init: RequestInit | undefined) => ({
       ...SETTINGS,
       values: { ...SETTINGS.values, ...(JSON.parse(String(init?.body)) as object) },
@@ -185,5 +193,76 @@ describe('SettingsPage', () => {
     await userEvent.click(await screen.findByRole('radio', { name: 'Dark' }))
     expect(document.documentElement).toHaveClass('dark')
     expect(localStorage.getItem('stenivo.theme')).toBe('dark')
+  })
+
+  describe('calendar (M19)', () => {
+    it('turning it on saves the setting and asks macOS once', async () => {
+      const granted = {
+        enabled: true,
+        status: 'granted',
+        calendars: CALENDARS,
+        selected_ids: [],
+      }
+      const { calls } = mockApi(routes({ 'POST /calendar/access': granted }))
+      renderPage()
+      const toggle = await screen.findByLabelText(/Show upcoming meetings from Calendar/)
+      expect(toggle).not.toBeChecked()
+      await userEvent.click(toggle)
+      await waitFor(() => expect(patches(calls)).toEqual([{ calendar_enabled: true }]))
+      await waitFor(() =>
+        expect(calls.filter((c) => c.url === '/api/calendar/access')).toHaveLength(1),
+      )
+      expect(await screen.findByText('Calendar access is allowed.')).toBeInTheDocument()
+      for (const name of ['Work', 'Home', 'Team']) {
+        expect(screen.getByRole('checkbox', { name: new RegExp(`^${name}`) })).toBeChecked()
+      }
+    })
+
+    it('picks calendars; all ticked is saved as "all"', async () => {
+      const on = { ...SETTINGS, values: { ...SETTINGS.values, calendar_enabled: true } }
+      const { calls } = mockApi(
+        routes({
+          'GET /settings': on,
+          'GET /calendar': {
+            enabled: true,
+            status: 'granted',
+            calendars: CALENDARS,
+            selected_ids: [],
+          },
+          'PATCH /settings': (init: RequestInit | undefined) => ({
+            ...on,
+            values: { ...on.values, ...(JSON.parse(String(init?.body)) as object) },
+          }),
+        }),
+      )
+      renderPage()
+      await userEvent.click(await screen.findByRole('checkbox', { name: /^Home/ }))
+      await waitFor(() => expect(patches(calls)).toEqual([{ calendar_ids: ['work', 'team'] }]))
+      expect(screen.getByRole('checkbox', { name: /^Home/ })).not.toBeChecked()
+      await userEvent.click(screen.getByRole('checkbox', { name: /^Team/ }))
+      // The last ticked calendar can't be unticked (none would mean all).
+      await waitFor(() => expect(screen.getByRole('checkbox', { name: /^Work/ })).toBeDisabled())
+      await userEvent.click(screen.getByRole('checkbox', { name: /^Home/ }))
+      await waitFor(() => expect(patches(calls).at(-1)).toEqual({ calendar_ids: ['work', 'home'] }))
+      await userEvent.click(screen.getByRole('checkbox', { name: /^Team/ }))
+      await waitFor(() => expect(patches(calls).at(-1)).toEqual({ calendar_ids: [] }))
+    })
+
+    it('explains how to fix a denial and checks again', async () => {
+      const on = { ...SETTINGS, values: { ...SETTINGS.values, calendar_enabled: true } }
+      const { calls } = mockApi(
+        routes({
+          'GET /settings': on,
+          'GET /calendar': { enabled: true, status: 'denied', calendars: [], selected_ids: [] },
+        }),
+      )
+      renderPage()
+      expect(await screen.findByText(/Privacy & Security › Calendars/)).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Check again' }))
+      await waitFor(() =>
+        expect(calls.filter((c) => c.url === '/api/calendar').length).toBeGreaterThan(1),
+      )
+      expect(calls.some((c) => c.url === '/api/calendar/access')).toBe(false)
+    })
   })
 })

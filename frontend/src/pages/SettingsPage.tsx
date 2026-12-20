@@ -3,6 +3,7 @@ import { Lock, Monitor, Moon, RefreshCw, Sun } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { ApiKeyField } from '../components/ApiKeyField'
+import { CalendarSettings } from '../components/CalendarSettings'
 import { ModelGate } from '../components/ModelGate'
 import { RetentionSettings } from '../components/RetentionSettings'
 import { useTheme } from '../hooks/useTheme'
@@ -325,6 +326,8 @@ export function SettingsPage() {
           </span>
         </label>
       </Section>
+
+      <CalendarSettings {...props} />
 
       <Section title="Retention" description="Everything is stored only on this Mac.">
         <RetentionSettings values={values} locked={locked} save={save} field={field} />

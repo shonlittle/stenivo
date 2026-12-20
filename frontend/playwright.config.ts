@@ -38,6 +38,7 @@ export default defineConfig({
       STENIVO_SPEAKER_EMBEDDER: 'fake',
       STENIVO_SECRET_STORE: 'memory',
       STENIVO_INTERIM_INTERVAL_SECONDS: '0.5',
+      STENIVO_CALENDAR: 'fake', // two demo events instead of this Mac's Calendar
     },
   },
 })

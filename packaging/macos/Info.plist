@@ -24,6 +24,10 @@
   <true/>
   <key>NSMicrophoneUsageDescription</key>
   <string>Stenivo records your microphone during meetings you start, to transcribe them on this Mac.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>Stenivo reads today's and tomorrow's events so a new meeting can take its title and invited people from your calendar. It never changes your calendar.</string>
+  <key>NSCalendarsUsageDescription</key>
+  <string>Stenivo reads today's and tomorrow's events so a new meeting can take its title and invited people from your calendar. It never changes your calendar.</string>
   <key>NSAudioCaptureUsageDescription</key>
   <string>Stenivo records call audio during meetings you start, to transcribe them on this Mac.</string>
 </dict>

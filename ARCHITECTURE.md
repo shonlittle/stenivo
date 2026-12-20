@@ -127,6 +127,11 @@ src/stenivo/
     retrieval.py          # M12, pure: rank meetings, matching lines + neighbours, fair word budget
     library_prompts.py    # M12: planning and answer prompts (dates in the user part)
     library.py            # LibraryChatService: plan → FTS search → pack → answer → check
+  calendar/               # M19: upcoming meetings from the Mac's Calendar (read-only)
+    base.py               # CalendarSource protocol, CalendarError
+    eventkit.py           # EventKit (PyObjC): access status/request, calendars, events, one worker thread
+    fake.py               # FakeCalendarSource (tests), demo events (STENIVO_CALENDAR=fake)
+    service.py            # CalendarService: settings + source → state, Upcoming list (counts-only logs)
   session/
     controller.py         # SessionController finite-state machine
     recovery.py           # interrupted-meeting detection & resume
@@ -146,6 +151,7 @@ src/stenivo/
     deps.py auth.py
     routes/ meetings.py session.py notes.py chat.py library_chat.py export.py action_items.py
             devices.py settings.py templates.py retention.py followup.py prep.py topics.py
+            calendar.py
     ws.py
   session/power.py        # keep-awake while recording (caffeinate), sleep detection
   session/notify.py       # "has the meeting ended?": macOS notification, window to front
@@ -207,6 +213,12 @@ device warm and avoids re-permission prompts). Stop = streams closed, queues
   `silent_while_playing` when another process is running output while it hears
   only zeros for 3 s; the pipeline turns that into a `system_audio_permission`
   warning with the System Settings path.
+- Calendars (M19): EventKit full access (`NSCalendarsFullAccessUsageDescription`,
+  plus `NSCalendarsUsageDescription` for older systems), asked only when the
+  user turns on *Show upcoming meetings from Calendar*; granted to Stenivo.app
+  or, in development, the terminal/IDE. macOS 14+ uses
+  `requestFullAccessToEventsWithCompletion:`; write-only access counts as
+  denied. Status is read without asking; Settings explains a denial.
 - The helper (`native/stenivo-tap`): a global stereo tap excluding Stenivo's
   process, a private aggregate device clocked by the default output (rebuilt
   when the output changes), AVAudioConverter to 16 kHz mono, raw float32 on
@@ -551,6 +563,40 @@ meeting removes its links and scan; a topic left without meetings stays
 until deleted. Topic names are content: logs carry ids and counts only; not
 in the v1 export.
 
+### Upcoming meetings from the Calendar (M19, D49–D52)
+
+`calendar.CalendarService` reads the Mac's Calendar through a
+`CalendarSource` (EventKit in the app, `FakeCalendarSource` in tests and the
+demo, chosen by `STENIVO_CALENDAR=eventkit|fake|off`, injected in
+`services.py`). Nothing is read unless `calendar_enabled` is on and macOS has
+granted access; `GET /calendar/upcoming` then says why the list is empty
+(`off`, `not_asked`, `denied`, `restricted`, `unavailable`, `error`). EventKit
+calls run on one worker thread (an event store is used from one thread); a
+new store is made after access is granted. The read covers now to local
+midnight after tomorrow (`calendar.local_zone`: `TZ`, else `/etc/localtime`,
+so DST changes land on midnight), in the chosen calendars (`calendar_ids`,
+empty = all; ids no longer present are ignored, all gone = all).
+
+`domain.calendar` (pure) turns raw occurrences into the list: no all-day,
+cancelled or declined (the user's own answer) events, none already over;
+`day` is `now` (under way), `today` or `tomorrow`; sorted by start. Attendees
+are the organiser and invitees, once each (by email, else by name), "Last,
+First" shown as "First Last" and no other commas (the form lists people
+comma-separated); the user's own entry is "Me" without an email (prep never
+matches "Me"), listed last. `video_link` returns the first https Zoom
+(`*.zoom.us`, `zoomgov.com`), Google Meet, Teams or Webex link found in the
+event URL, then location, then notes; the notes themselves are never returned,
+stored or logged. Occurrence ids are `<eventIdentifier>@<start epoch>` since a
+repeating event's occurrences share an identifier.
+
+Picking an event on New meeting fills title and participants client-side;
+`MeetingCreate.event` (`event_id`, aware `start` < `end`, `join_url` that must
+itself be a video link) is stored as `meetings.calendar_event_id`,
+`scheduled_start`, `scheduled_end` (UTC) and `join_url`, and returned on
+`MeetingDetail`. Emails go with the names the user kept. Not in the v1
+export; event content is never logged (counts and timings only). No AI call,
+no writing to the calendar, nothing starts or reminds by itself.
+
 ## 8. Session lifecycle
 
 ```
@@ -608,7 +654,9 @@ meetings(id PK uuid, title, meeting_type, template_id FK, template_snapshot_json
          created_at, started_at, ended_at, duration_ms, language,
          summary_preview, transcription_provider, llm_provider,
          used_external_processing bool,
-         stop_reason NULL ('user'|'auto'), last_speech_at NULL)  -- hard delete only
+         stop_reason NULL ('user'|'auto'), last_speech_at NULL,
+         calendar_event_id NULL, scheduled_start NULL, scheduled_end NULL,
+         join_url NULL)  -- M19: the event it was made from; hard delete only
 recording_spans(id, meeting_id FK, started_at, ended_at, paused_ms)   -- pause/resume/recovery
 participants(id, meeting_id FK, position, display_name, email NULL, role NULL)
 speaker_assignments(meeting_id, source, speaker_label, participant_id FK NULL)
@@ -710,6 +758,9 @@ REST (`/api`, JSON, Pydantic models, token header):
 | GET/PATCH/DELETE | `/chat/threads/{id}` | messages with resolved citations and sources, busy flag / rename or change filters / delete |
 | POST | `/chat/threads/{id}/messages` | ask across meetings (returns the saved question and answer; same errors as meeting chat) |
 | GET | `/meetings/{id}/export?format=md|txt|json&summary_only=` | download (dated filename); `summary_only` leaves out my notes and transcript (*Copy summary*) |
+| GET | `/calendar` | on/off, macOS access (`not_asked`, `granted`, `denied`, `restricted`, `unavailable`), calendars (when granted), chosen ids |
+| POST | `/calendar/access` | ask macOS for access (its prompt appears once; then it just reports) |
+| GET | `/calendar/upcoming` | events from now to the end of tomorrow (`day`, attendees, `join_url`); empty with `reason` when off, not allowed or unreadable |
 | GET/PATCH | `/settings` | non-secret settings (a retention change wakes the retention job) |
 | GET | `/retention`, `/retention/preview?audio_retention_days=&meeting_retention_days=` | last run and its counts / what those settings would delete now (counts only) |
 | POST | `/retention/run` | clean up now |
@@ -750,9 +801,14 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
   the panes (focused, not a live region) shows why, the countdown, *Stop now*,
   *Keep recording* and *Don't ask in this meeting*; a meeting it stopped says
   so on its detail page, with the time anyone last spoke.
-- **New meeting**: title, mode, devices, type and template, participants;
+- **New meeting**: *Upcoming* (M19, when the calendar is on: Happening now,
+  Later today, Tomorrow; time, title, number of people, a video icon; or why
+  it can't be read, linking to Settings > Calendar); picking an event fills
+  the title and participants and shows "From your calendar: 10:00–10:30" with
+  *Clear*. Then title, mode, devices, type and template, participants;
   *Start recording* (after the consent reminder) or *Save for later*, which
-  creates a draft without recording and opens it.
+  creates a draft without recording and opens it. A meeting from an event
+  shows *Scheduled* with *Join* on its Details tab.
 - **Saved meeting** (draft): tabs Prep (related meetings with reasons and
   *Leave out*/*Include*, *Write brief*/*Rewrite*, points linked to their
   meetings, suggested agenda with *Copy agenda*, a stale notice, Discard; open
@@ -789,7 +845,9 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
 - **Settings**: Audio (default devices, echo gate), Transcription (provider,
   Whisper size + download), AI notes (provider, write-only API key, models,
   frequency, default template, find topics), Meeting end (on/off, silence wait, countdown),
-  Retention (preview + confirm), Appearance.
+  Calendar (on/off — asks macOS once —, access status with how to fix a
+  denial and *Check again*, calendars to use), Retention (preview + confirm),
+  Appearance.
   Each field saves on change; environment-locked fields are read-only. Device
   and model changes apply to the next recording; a meeting in progress keeps
   the Whisper model it started with.
@@ -818,7 +876,9 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
 - External processing is explicit: a meeting records which providers saw its
   data; the start screen states "Audio stays on this Mac" vs "Audio is sent to
   <provider>".
-- No auto-start, no calendar-triggered recording, no auto-sharing.
+- No auto-start, no calendar-triggered recording, no auto-sharing. The
+  calendar (M19) is read only when New meeting opens, never written, and
+  event notes are only searched for a video link.
 - Data dir outside the repo; `.gitignore` additionally blocks `*.db`, audio,
   `.env`, exports.
 

@@ -6,6 +6,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from stenivo.audio.backend import AudioBackend, SoundDeviceBackend
+from stenivo.calendar.base import CalendarSource
+from stenivo.calendar.eventkit import EventKitCalendarSource
+from stenivo.calendar.fake import FakeCalendarSource, demo_source
+from stenivo.calendar.service import CalendarService
 from stenivo.chat.library import LibraryChatService
 from stenivo.chat.service import ChatService
 from stenivo.config import Settings
@@ -56,6 +60,7 @@ class Overrides:
     notes_poll_seconds: float | None = None
     keep_awake: KeepAwake | None = None
     notifier: EndNotifier | None = None
+    calendar_source: CalendarSource | None = None
 
 
 @dataclass(frozen=True)
@@ -82,6 +87,7 @@ class Services:
     prep: PrepService
     topics: TopicService
     library_chat: LibraryChatService
+    calendar: CalendarService
     sessions: SessionController
     notifier: EndNotifier
     recovered: tuple[str, ...]  # meetings found interrupted at startup
@@ -226,6 +232,7 @@ class Services:
             prep=prep,
             topics=topics,
             library_chat=library_chat,
+            calendar=CalendarService(o.calendar_source or _calendar_source(env), settings),
             sessions=sessions,
             notifier=notifier,
             recovered=tuple(recovered),
@@ -236,3 +243,11 @@ class Services:
         await self.topics.shutdown()
         await self.notes.shutdown()
         await self.db.close()
+
+
+def _calendar_source(env: Settings) -> CalendarSource:
+    if env.calendar == "fake":
+        return demo_source()
+    if env.calendar == "off":
+        return FakeCalendarSource(status="unavailable")
+    return EventKitCalendarSource()
