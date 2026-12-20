@@ -112,3 +112,29 @@ def test_topics_downgrade_drops_only_its_tables(tmp_path: Path) -> None:
     with sqlite3.connect(path) as conn:
         assert conn.execute("SELECT COUNT(*) FROM meetings").fetchone() == (1,)
     dbmod.upgrade(path)
+
+
+def test_calendar_downgrade_keeps_meetings(tmp_path: Path) -> None:
+    """0010 drops its columns in place: rebuilding ``meetings`` would cascade-delete."""
+    path = tmp_path / "stenivo.db"
+    dbmod.upgrade(path)
+    with sqlite3.connect(path) as conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute(
+            "INSERT INTO meetings(id, title, meeting_type, mode, status, language, created_at, "
+            "updated_at, duration_ms, used_external_processing, calendar_event_id, "
+            "scheduled_start, scheduled_end, join_url) VALUES "
+            "('m1', 'Sync', 'general', 'virtual', 'draft', 'en', '2026-12-19', '2026-12-19', "
+            "0, 0, 'ev@1', '2026-12-19 10:00', '2026-12-19 10:30', 'https://zoom.us/j/1')"
+        )
+        conn.execute(
+            "INSERT INTO transcript_segments(meeting_id, source, speaker_label, start_ms, "
+            "end_ms, text, provider, created_at) VALUES "
+            "('m1', 'mic', 'Me', 0, 1000, 'hello', 'fake', '2026-12-19')"
+        )
+    dbmod.downgrade(path, "0009")
+    with sqlite3.connect(path) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(meetings)")}
+        assert not {"calendar_event_id", "scheduled_start", "scheduled_end", "join_url"} & columns
+        assert conn.execute("SELECT COUNT(*) FROM transcript_segments").fetchone() == (1,)
+    dbmod.upgrade(path)

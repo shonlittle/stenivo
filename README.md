@@ -55,6 +55,16 @@ the conversation. No bot joins your call.
   Rename, merge or delete topics, add or remove one on a meeting (a removed
   topic stays removed), and filter Meeting History by topic. *Find topics*
   labels meetings recorded before this feature, one at a time.
+- **Upcoming meetings from your calendar**: turn on *Show upcoming meetings
+  from Calendar* (Settings > Calendar) and New meeting lists today's and
+  tomorrow's events from the Mac's Calendar app — whatever accounts you added
+  there (iCloud, Google, Exchange), with no sign-in. Pick one to fill the
+  title and the invited people with their emails, so the Prep tab and
+  follow-up drafts know who's coming; the meeting's Details tab shows the
+  scheduled time and *Join* opens the Zoom, Meet, Teams or Webex link.
+  Read-only: Stenivo never changes your calendar; besides the title and people
+  you save, it keeps only the event's times and video link, never the event
+  notes, and nothing starts by itself.
 - **Stops a meeting you forgot to stop**: after goodbyes and a minute of
   quiet, or 10 minutes with nobody speaking, Stenivo asks "Has the meeting
   ended?" (in the desktop app the window comes to the front and a
@@ -216,6 +226,15 @@ click through a whole meeting without speaking, downloading a model or an API
 key. Leave out `STENIVO_LLM_PROVIDER=fake` to get real AI notes from Claude
 (needs `ANTHROPIC_API_KEY`).
 
+### Calendar permission
+
+*Show upcoming meetings from Calendar* asks macOS once for **full access to
+Calendars**. In `Stenivo.app` the permission is Stenivo's; with `start.sh` or
+`dev.sh` it belongs to your terminal or IDE. If you said no, allow it in
+**System Settings ▸ Privacy & Security ▸ Calendars**, then press *Check
+again* in Settings. `STENIVO_CALENDAR=fake` shows two demo events instead
+(the demo and the end-to-end tests); `STENIVO_CALENDAR=off` hides the list.
+
 ### Microphone permission
 
 macOS asks for microphone access the first time you record. With
@@ -251,6 +270,7 @@ development are documented in [.env.example](.env.example).
 | Tell voices apart in person | on (Settings > Transcription; needs the 30 MB voice model, downloaded once) |
 | Stop when a meeting seems over | on: asks after goodbyes + 1 min of quiet or 10 min of silence, stops 2 min later if nobody answers (Settings > Meeting end) |
 | Find topics after each meeting | on: one small AI call per meeting, from its summary and notes (Settings > AI notes) |
+| Upcoming meetings from Calendar | off; turning it on asks macOS for calendar access once (Settings > Calendar) |
 
 Past meetings are under **Meeting History**: search them, open one to read the
 summary, transcript and notes, match speaker labels to participants (or mark

@@ -78,6 +78,8 @@ export const SETTINGS = {
     end_silence_minutes: 10,
     end_countdown_minutes: 2,
     find_topics: true,
+    calendar_enabled: false,
+    calendar_ids: [] as string[],
     theme: 'system',
   },
   locked: [] as string[],
@@ -166,4 +168,34 @@ export const TOPIC_LIST = {
   untagged: 0,
   failed: [],
   backfill: { running: false, done: 0, total: 0, failed: 0, stopped: false, message: null },
+}
+
+export const UPCOMING = {
+  events: [
+    {
+      id: 'sync@1',
+      calendar_id: 'work',
+      title: 'Zephyrcast weekly sync',
+      start: '2026-12-19T17:50:00Z',
+      end: '2026-12-19T18:20:00Z',
+      day: 'now',
+      attendees: [
+        { name: 'Ada Park', email: 'ada@example.com', me: false },
+        { name: 'Ravi Shah', email: 'ravi@example.com', me: false },
+        { name: 'Me', email: null, me: true },
+      ],
+      join_url: 'https://zoom.us/j/5550100?pwd=demo',
+    },
+    {
+      id: 'pricing@2',
+      calendar_id: 'work',
+      title: 'Pricing review',
+      start: '2026-12-20T18:00:00Z',
+      end: '2026-12-20T18:45:00Z',
+      day: 'tomorrow',
+      attendees: [{ name: 'Mina Okafor', email: 'mina@example.com', me: false }],
+      join_url: null,
+    },
+  ],
+  reason: null,
 }

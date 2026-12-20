@@ -119,6 +119,11 @@ class Meeting(Base):
     # How recording ended (M17): "user" (Stop) or "auto" (nobody answered); NULL before M17.
     stop_reason: Mapped[str | None] = mapped_column(String(16), nullable=True)
     last_speech_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # The calendar event it was made from (M19, D51): its id, times and video link only.
+    calendar_event_id: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    scheduled_start: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    scheduled_end: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    join_url: Mapped[str | None] = mapped_column(String(2000), nullable=True)
 
     participants: Mapped[list[Participant]] = relationship(
         back_populates="meeting",

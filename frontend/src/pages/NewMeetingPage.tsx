@@ -5,11 +5,18 @@ import { useNavigate } from 'react-router'
 
 import { ConsentDialog } from '../components/ConsentDialog'
 import { ModelGate } from '../components/ModelGate'
+import { UpcomingEvents } from '../components/UpcomingEvents'
 import { getAppInfo } from '../lib/api'
+import { timeRange } from '../lib/calendar'
 import { createMeeting, getDevices, sessionAction } from '../lib/meetings'
 import { getSettings } from '../lib/settings'
 import { getTemplates, templateForType } from '../lib/templates'
-import { MEETING_TYPES, type MeetingType, type RecordingMode } from '../lib/types'
+import {
+  MEETING_TYPES,
+  type MeetingType,
+  type RecordingMode,
+  type UpcomingEvent,
+} from '../lib/types'
 
 const MODES: { value: RecordingMode; label: string; hint: string }[] = [
   { value: 'virtual', label: 'Virtual meeting', hint: 'Your microphone and the call audio' },
@@ -37,6 +44,8 @@ export function NewMeetingPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [refresh, setRefresh] = useState(0)
+  // M19: the calendar event the form was filled from.
+  const [event, setEvent] = useState<UpcomingEvent | null>(null)
 
   const devices = useQuery({
     queryKey: ['devices', refresh],
@@ -60,6 +69,24 @@ export function NewMeetingPage() {
   const needsMic = mode !== 'system_only'
   const needsSystem = mode !== 'in_person'
 
+  /** Fill the title and people from a calendar event; type, template and mode stay. */
+  const pick = (picked: UpcomingEvent) => {
+    setEvent(picked)
+    setTitle(picked.title)
+    setParticipants(picked.attendees.map((a) => a.name).join(', '))
+  }
+
+  const clearEvent = () => {
+    setEvent(null)
+    setTitle('')
+    setParticipants('')
+  }
+
+  // Emails follow the names the user kept from the event.
+  const emails = new Map(
+    (event?.attendees ?? []).flatMap((a) => (a.email ? [[a.name, a.email] as const] : [])),
+  )
+
   const create = () =>
     createMeeting({
       title: title.trim() || undefined,
@@ -71,7 +98,20 @@ export function NewMeetingPage() {
         .split(',')
         .map((p) => p.trim())
         .filter(Boolean)
-        .map((display_name) => ({ display_name })),
+        .map((display_name) => {
+          const email = emails.get(display_name)
+          return email ? { display_name, email } : { display_name }
+        }),
+      ...(event
+        ? {
+            event: {
+              event_id: event.id,
+              start: event.start,
+              end: event.end,
+              join_url: event.join_url,
+            },
+          }
+        : {}),
     })
 
   /** M16: keep the meeting as a draft (nothing recorded) and open it to prepare. */
@@ -123,7 +163,25 @@ export function NewMeetingPage() {
       <h1 className="text-xl font-semibold tracking-tight">New meeting</h1>
       <p className="mt-1 text-sm text-muted">Nothing is recorded until you press Start.</p>
 
+      <UpcomingEvents
+        enabled={settings.data?.values.calendar_enabled ?? false}
+        picked={event?.id ?? null}
+        onPick={pick}
+      />
+
       <form onSubmit={submit} className="mt-6 space-y-5">
+        {event && (
+          <p role="status" className="flex items-center gap-2 text-sm text-muted">
+            <span>From your calendar: {timeRange(event.start, event.end)}</span>
+            <button
+              type="button"
+              onClick={clearEvent}
+              className="text-accent underline-offset-2 hover:underline"
+            >
+              Clear
+            </button>
+          </p>
+        )}
         <label className="block space-y-1.5">
           <span className="text-sm font-medium">Title</span>
           <input

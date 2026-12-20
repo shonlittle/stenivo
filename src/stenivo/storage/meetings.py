@@ -90,6 +90,11 @@ class MeetingRepository:
                 participants=_participants(data.participants),
                 manual_notes=m.ManualNotes(body_md="", updated_at=now),
             )
+            if data.event is not None:
+                meeting.calendar_event_id = data.event.event_id
+                meeting.scheduled_start = data.event.start.astimezone(UTC)
+                meeting.scheduled_end = data.event.end.astimezone(UTC)
+                meeting.join_url = data.event.join_url
             session.add(meeting)
             await session.flush()
             await _reindex(session, meeting)
@@ -516,6 +521,10 @@ async def _detail(session: AsyncSession, meeting: m.Meeting) -> MeetingDetail:
             "used_external_processing": meeting.used_external_processing,
             "stop_reason": meeting.stop_reason,
             "last_speech_at": meeting.last_speech_at,
+            "calendar_event_id": meeting.calendar_event_id,
+            "scheduled_start": meeting.scheduled_start,
+            "scheduled_end": meeting.scheduled_end,
+            "join_url": meeting.join_url,
             "counts": MeetingCounts(
                 transcript_segments=segments or 0,
                 notes=sum(by_kind.values()),

@@ -391,3 +391,39 @@ test('two finished meetings on the same subject share a topic', async ({ page })
   await page.getByRole('combobox', { name: 'Topic' }).selectOption({ label: 'Zephyrcast' })
   await expect(page.getByRole('status')).toHaveText('2 meetings')
 })
+
+test('an event from the calendar fills a meeting saved for later', async ({ page }) => {
+  // Off until turned on in Settings; the demo calendar says yes when asked.
+  await page.goto('/settings')
+  // Controlled by the saved setting: it ticks once the save returns.
+  const toggle = page.getByLabel(/Show upcoming meetings from Calendar/)
+  await toggle.click()
+  await expect(toggle).toBeChecked()
+  await expect(page.getByText('Calendar access is allowed.')).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: /^Work/ })).toBeChecked()
+
+  await page.goto('/meetings/new')
+  const upcoming = page.getByRole('region', { name: 'Upcoming' })
+  await expect(upcoming.getByText('Happening now')).toBeVisible()
+  await expect(upcoming.getByRole('button', { name: /Pricing review/ })).toBeVisible()
+  // All-day and declined events are left out.
+  await expect(upcoming).not.toContainText('Office closed')
+  await expect(upcoming).not.toContainText('Optional lunch talk')
+
+  await upcoming.getByRole('button', { name: /Team weekly sync/ }).click()
+  await expect(page.getByLabel('Title')).toHaveValue('Team weekly sync')
+  await expect(page.getByLabel('Participants')).toHaveValue('Ada Park, Ravi Shah, Me')
+  await expect(page.getByText(/From your calendar:/)).toBeVisible()
+  await page.getByRole('button', { name: 'Save for later' }).click()
+  await expect(page).toHaveURL(/\/meetings\/[\w-]+$/)
+
+  await page.getByRole('tab', { name: 'People' }).click()
+  await expect(page.getByLabel('Email 1')).toHaveValue('ada@example.com')
+  await expect(page.getByLabel('Email 3')).toHaveValue('')
+  await page.getByRole('tab', { name: 'Details' }).click()
+  await expect(page.getByText('Scheduled', { exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Join' })).toHaveAttribute(
+    'href',
+    'https://zoom.us/j/5550100?pwd=demo',
+  )
+})

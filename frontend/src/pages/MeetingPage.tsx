@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, DoorOpen, Loader2, Trash2, WifiOff } from 'lucide-react'
+import { AlertTriangle, DoorOpen, Loader2, Trash2, Video, WifiOff } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Group, Panel, Separator } from 'react-resizable-panels'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
@@ -498,6 +498,12 @@ function Details({ meeting, status }: { meeting: MeetingDetail; status: MeetingS
   const rows: [string, string][] = [
     ['Type', MEETING_TYPES.find(([v]) => v === meeting.meeting_type)?.[1] ?? meeting.meeting_type],
     ['Template', meeting.template_name],
+    ...(meeting.scheduled_start && meeting.scheduled_end
+      ? ([['Scheduled', scheduled(meeting.scheduled_start, meeting.scheduled_end)]] as [
+          string,
+          string,
+        ][])
+      : []),
     ['Created', formatDateTime(meeting.created_at)],
     ['Started', meeting.started_at ? formatDateTime(meeting.started_at) : '—'],
     ['Ended', meeting.ended_at ? formatDateTime(meeting.ended_at) : '—'],
@@ -519,11 +525,29 @@ function Details({ meeting, status }: { meeting: MeetingDetail; status: MeetingS
       {rows.map(([label, value]) => (
         <div key={label} className="contents">
           <dt className="text-muted">{label}</dt>
-          <dd>{value}</dd>
+          <dd>
+            {value}
+            {label === 'Scheduled' && meeting.join_url && (
+              <a
+                href={meeting.join_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ml-3 inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-xs font-medium hover:bg-accent-soft"
+              >
+                <Video aria-hidden className="size-3.5" /> Join
+              </a>
+            )}
+          </dd>
         </div>
       ))}
     </dl>
   )
+}
+
+/** "Dec 19, 10:00 AM–10:30 AM" (the end's date when it differs). */
+function scheduled(start: string, end: string): string {
+  const sameDay = new Date(start).toDateString() === new Date(end).toDateString()
+  return `${formatDateTime(start)}–${sameDay ? formatTime(end) : formatDateTime(end)}`
 }
 
 function Banner({

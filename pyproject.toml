@@ -16,6 +16,7 @@ dependencies = [
     "platformdirs>=4.14.9",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
+    "pyobjc-framework-eventkit>=10 ; sys_platform == 'darwin'",
     "pywebview>=5",
     "rapidfuzz>=3.14.7",
     "sherpa-onnx>=2.0",

@@ -21,7 +21,9 @@ PR #16 merged, live check passed 2026-12-12). M16 (prep briefs) is built
 M17 (meeting-end detection, asked for after daily use; D45–D48 approved 2026-12-15) is
 built (PR #19 merged); it waits for the user's check in the desktop app (window to the
 front, notification). M18 (recurring topics, D41–D44 approved 2026-12-15) is done (PR #20,
-live check passed 2026-12-19).
+live check passed 2026-12-19). M19 (upcoming meetings from the Mac's Calendar, D49–D52
+approved 2026-12-19) is built; it waits for the user's check of the macOS permission prompt
+and their own calendars.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -75,6 +77,10 @@ live check passed 2026-12-19).
 | D46 | When the meeting may have ended (approved 2026-12-15) | From the transcript, not audio levels: nobody (mic or call audio) has said anything for 10 minutes, or a farewell ("bye everyone", "goodbye", "see you", "talk soon", "take care", "have a good one", "thanks everyone", …, whole words, English) in the last 30 seconds of speech followed by 60 seconds without speech. Lines the transcript filter already drops (Whisper's "Thank you." on silence, lone fillers) don't count as speech or as a farewell. Never while paused | Audio levels (simple, but background noise, music and comfort noise keep the level up, and a quiet room looks empty); an AI check of the last minute (cost, latency, content sent on a timer); the call app quitting (needs app detection, later with per-app capture) | M17 |
 | D47 | Asking, and stopping when nobody answers (approved 2026-12-15) | The backend asks, so it works with the window hidden or closed: a banner on the live page ("Has the meeting ended? Recording stops in 2:00") with *Keep recording* and *Stop now*; in the desktop app the window comes to the front and a macOS notification says "Is your meeting over?" (no title or transcript in it). After 2 minutes with no answer the recording stops the normal way (notes, summary). Anyone speaking during the countdown cancels it. *Keep recording* means no new question until someone speaks and a fresh silence starts | Stop without asking (a long silent stretch in a real meeting ends it); only ask, never stop (doesn't help when nobody is at the Mac); a notification with buttons (needs a signed app and notification permission) | M17 |
 | D48 | Settings, and what the meeting remembers (approved 2026-12-15) | Settings: "Stop recording when a meeting seems over" (on by default), the silence wait (5, 10, 15 or 30 minutes; 10 by default) and the countdown (1, 2 or 5 minutes; 2 by default); the live page can turn it off for this meeting only. A meeting stopped this way stores how it ended (`stop_reason`: `user`, `auto`) and the time of the last speech; its page says "Stopped automatically at 10:54 — nobody had spoken since 10:42". Nothing is trimmed: the silent tail stays in the duration and the audio. Not in the v1 export | Trim the recording to the last speech (shorter duration, but deletes audio the user didn't choose to delete); no record of why it stopped | M17 |
+| D49 | Next milestone (approved 2026-12-19) | M19 = upcoming meetings from the Mac's Calendar (Phase 3's calendar item, done locally): every meeting today starts from a blank form, so titles are "Meeting Dec 17, 10:02" and participants are usually missing, which leaves prep briefs (M16, found by participant) and follow-up recipients (M15) empty. Picking the calendar event fills the title and the people with their emails. No AI call; the user checks it once with their own calendar | An MCP server over the meeting store (lets Claude and other MCP clients read meetings; no AI call of ours, but meeting content goes to another app); a local LLM provider (Ollama/MLX: no key, but structured-output quality unproven, a model download); per-app capture on the tap (the tap still lacks its 3-hour soak); M3b cloud STT (needs D6) | M19 |
+| D50 | Where events come from (approved 2026-12-19) | The Mac's own Calendar through EventKit, read-only: it already has whatever accounts the user added (iCloud, Google, Exchange/Outlook), so there is no sign-in, no token and no network call of ours. Off until the user turns it on in Settings, which asks macOS for calendar access once; the user picks which calendars count (all by default). Without access, or turned off, New meeting is as today | Google Calendar and Microsoft Graph APIs (OAuth sign-in per account, tokens in the Keychain, network calls, app registration with each provider); import an `.ics` file or subscription URL (no permission, but manual and stale); none | M19 |
+| D51 | What is read, and what is kept (approved 2026-12-19) | Read when New meeting opens, never copied wholesale: events from now to the end of tomorrow that have a start time (not all-day), aren't declined and aren't cancelled — title, start and end, attendees' names and emails (the organiser included; the user's own entry is "Me"), and a video link (Zoom, Meet, Teams, Webex) found in the event's URL, location or notes. Only the link is taken from the notes; the notes themselves (agendas, dial-in codes) are never stored or sent anywhere. A meeting made from an event keeps the event's id and its scheduled start and end. Never logged; not in the v1 export | Also copy the event notes into *My notes* (useful agendas, but content nobody chose to save, often with dial-in codes); keep a synced copy of the calendar in SQLite (works offline; a second copy of personal data to keep in step); the next 7 days (more scrolling, little use on New meeting) | M19 |
+| D52 | Where it shows (approved 2026-12-19) | New meeting gets an *Upcoming* list above the form (happening now first, then today, then tomorrow; time, title, number of people, the video link). Picking one fills the title and participants (names and emails), shows the scheduled time, and leaves type, template and mode as the user's defaults; *Start recording* and *Save for later* work as now, so the Prep tab has the right people at once. A meeting from an event shows "Scheduled 10:00–10:30" on its Details tab and *Join* opens the video link. Nothing starts by itself | Fill the form automatically from the event happening now (fast, but wrong when two overlap or the user records something else); a notification a minute before each event ("Start recording?": needs a running timer, and on a busy day it nags); guess the meeting type from the title or the number of people | M19 |
 
 ## 2. Assumptions (low-risk, reversible — proceeding unless told otherwise)
 
@@ -1120,6 +1126,71 @@ the unrelated decision, with no tag dropped; a note asking for a "Layoffs"
 topic produced none. About 400–460 input and 90 output tokens per meeting,
 1–3 s; the second call read the system prompt from the cache.
 
+### M19 — Upcoming meetings from the Calendar ◐ (built; manual check pending)
+Why: every meeting starts from a blank form. In real use the title stays
+"Meeting Dec 17, 10:02" and participants are left out, so prep briefs (M16,
+found by participant) find nothing, follow-up drafts (M15) have no
+recipients, and History is hard to search. The calendar already knows the
+title, the time and who is invited.
+How it fits: a `CalendarSource` Protocol (like the audio and AI providers)
+with an EventKit implementation (`pyobjc-framework-EventKit`, read-only) and
+a fake for tests and the demo, injected in `services.py`; a pure
+`domain.calendar` module picks and shapes the events (D51); New meeting and
+`MeetingCreate` gain an optional event. No AI call; event content is never
+logged (logs carry counts and timings).
+Tasks:
+1. Domain (pure): `domain.calendar` — `upcoming(events, now)`: from now
+   (including events under way) to the end of tomorrow, local time; no
+   all-day, declined or cancelled events; sorted by start; attendees as
+   names and emails, the user's own entry as "Me", duplicates once;
+   `video_link(url, location, notes)` finds the first Zoom, Google Meet,
+   Teams or Webex https link and returns only that.
+2. Source (D50): `calendar/eventkit.py` — access status (not asked, denied,
+   granted), `request_access()` (macOS 14+ full-access API, older API
+   below), list calendars (id, title, colour, account), events in a range
+   for the chosen calendars, run off the event loop; a clear error when
+   EventKit isn't available. `FakeCalendarSource` with scripted events.
+   `Info.plist` gains the calendar usage strings.
+3. Settings (D50): `calendar_enabled` (off), `calendar_ids` (empty = all);
+   Settings > Calendar: turn on (asks macOS), status and how to fix a denial
+   (System Settings > Privacy & Security > Calendars), calendar checkboxes.
+4. Storage (D51): `meetings.calendar_event_id`, `scheduled_start`,
+   `scheduled_end`, `join_url` (all nullable), a migration with downgrade.
+   Creating a meeting from an event takes the event's id, title, times,
+   participants and link from the request (the UI got them from the list).
+5. API: `GET /api/calendar` (status, calendars), `POST /api/calendar/access`
+   (ask macOS), `GET /api/calendar/upcoming` (D51's list; empty with the
+   reason when off or denied); `MeetingCreate` gains optional `event`.
+6. UI (D52): *Upcoming* on New meeting (now, today, tomorrow; time, title,
+   people, a video icon), picking one fills the form and shows "From your
+   calendar: 10:00–10:30" with *Clear*; Details shows the schedule and
+   *Join*; the Settings section.
+7. Demo: the fake source with two events (one under way) when
+   `STENIVO_CALENDAR=fake`, so the list works without access (and in
+   Playwright).
+8. Docs: README (calendar, permission), ARCHITECTURE (module, privacy, API,
+   data model, frontend).
+Acceptance: with Calendar access granted, New meeting lists today's and
+tomorrow's timed events from the chosen calendars, leaving out all-day and
+declined ones; picking one fills the title and the invited people with their
+emails, and *Save for later* opens a draft whose Prep tab finds earlier
+meetings with those people; the meeting's Details tab shows the schedule and
+*Join* opens the Zoom link; nothing from the event notes is stored; with
+access denied or the setting off, New meeting works as before and Settings
+says how to allow access.
+Tests: event selection (window, all-day, declined, cancelled, under way,
+"Me", duplicates, local midnight); video links (each provider, none, a link
+buried in notes, a non-https link ignored); settings and the access states
+with the fake source; creating a meeting from an event (participants with
+emails, schedule, link, nothing else); the migration; API validation;
+frontend component tests for Upcoming, the filled form and Settings; the
+Playwright flow picks a demo event and saves it for later. Manual (needs the
+user): the macOS permission prompt in Stenivo.app and from `scripts/dev.sh`,
+and real calendars from iCloud and Google/Exchange.
+Not in M19: Google or Microsoft sign-in, writing to the calendar, starting
+or stopping recordings from the schedule, reminders before meetings,
+recurring-series links beyond what M16's title series already does.
+
 ## 4. Phase 1.5 (after Phase 1 sign-off)
 - Swift Core Audio process-tap helper (`native/`), `TapHelperSource`, removes BlackHole requirement — planned as M10 above.
 - Cloud STT provider if not done in M3b.
@@ -1187,3 +1258,6 @@ MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile compa
 | 2026-12-17 | PR #19 merged (M17). |
 | 2026-12-17 | M18 built: topics found after each meeting's summary (one call from its summary and notes, reusing known topics; tags must cite the meeting's notes), a Topics page and topic pages (rename, merge, delete), topic chips on meetings (add, remove; removals survive re-runs), *Find topics* for older meetings with progress and Stop, a History topic filter, the setting in Settings > AI notes; `topics`, `meeting_topics`, `topic_scans` (migration 0009). Awaiting the live API check. |
 | 2026-12-19 | M18 live check passed: the listed topic was reused, no tag dropped, and an adversarial note asking for a "Layoffs" topic produced none. |
+| 2026-12-19 | PR #20 merged (M18). M19 (upcoming meetings from the Mac's Calendar) planned; D49–D52 open. |
+| 2026-12-19 | D49–D52 approved with the recommended options. |
+| 2026-12-19 | M19 built: `domain.calendar` (window to local midnight after tomorrow, no all-day/declined/cancelled, attendees once with "Me" last and "Last, First" turned round, video links from URL/location/notes), `calendar/` (EventKit source on one worker thread, fake + demo, `CalendarService`), settings `calendar_enabled`/`calendar_ids`, migration 0010 (meeting's event id, schedule, join link; native DROP COLUMN downgrade), `/api/calendar` routes, `MeetingCreate.event`, Upcoming on New meeting, *Scheduled* + *Join* on Details, Settings > Calendar, Info.plist calendar strings, docs. Checks: 753 pytest, 139 Vitest, Playwright 9 + 2. Manual (user): the macOS prompt in Stenivo.app and from `scripts/dev.sh`, real iCloud and Google/Exchange calendars. |
