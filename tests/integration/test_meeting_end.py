@@ -32,6 +32,9 @@ class FakeNotifier:
     def meeting_may_have_ended(self) -> None:
         self.asked += 1
 
+    def meeting_starting(self) -> None:
+        pass
+
 
 def quiet(kind: AudioSource, device_name: str) -> Source:
     """No speech at all: only the lines a test feeds in are heard."""

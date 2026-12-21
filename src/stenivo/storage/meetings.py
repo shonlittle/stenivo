@@ -108,6 +108,32 @@ class MeetingRepository:
         async with self._db.session() as session:
             return await _detail(session, await _load(session, meeting_id))
 
+    async def for_events(self, event_ids: Sequence[str]) -> dict[str, tuple[str, MeetingStatus]]:
+        """The meeting each calendar event occurrence belongs to (M20).
+
+        A recorded meeting (any status but draft) wins over drafts, since the
+        event then needs no reminder; otherwise the newest draft is offered.
+        """
+        if not event_ids:
+            return {}
+        async with self._db.session() as session:
+            rows = (
+                await session.execute(
+                    select(m.Meeting.calendar_event_id, m.Meeting.id, m.Meeting.status)
+                    .where(m.Meeting.calendar_event_id.in_(list(event_ids)))
+                    .order_by(m.Meeting.created_at)
+                )
+            ).all()
+        found: dict[str, tuple[str, MeetingStatus]] = {}
+        for event_id, meeting_id, status in rows:
+            if event_id is None:
+                continue
+            current = found.get(event_id)
+            if current is not None and current[1] != MeetingStatus.DRAFT:
+                continue
+            found[event_id] = (meeting_id, MeetingStatus(status))
+        return found
+
     async def list(self, query: MeetingQuery) -> MeetingPage:
         stmt: Select[m.Meeting] = select(m.Meeting)
         meeting_date = func.coalesce(m.Meeting.started_at, m.Meeting.created_at)

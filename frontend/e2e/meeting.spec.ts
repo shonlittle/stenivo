@@ -427,3 +427,45 @@ test('an event from the calendar fills a meeting saved for later', async ({ page
     'https://zoom.us/j/5550100?pwd=demo',
   )
 })
+
+test('a calendar meeting that is starting asks to record it', async ({ page }) => {
+  // The demo's "Design review" starts a minute after launch, with the default
+  // one-minute lead it is due at once; the calendar is on from the test above.
+  await page.goto('/settings')
+  const toggle = page.getByLabel(/Show upcoming meetings from Calendar/)
+  if (!(await toggle.isChecked())) {
+    await toggle.click()
+    await expect(toggle).toBeChecked()
+  }
+  await expect(
+    page.getByRole('checkbox', { name: /Remind me to record when a calendar meeting starts/ }),
+  ).toBeChecked()
+
+  await page.goto('/meetings')
+  const banner = page.getByRole('region', { name: 'Meeting starting' })
+  await expect(banner).toContainText('Design review', { timeout: 20_000 })
+  await expect(banner).toContainText('2 people')
+  await expect(banner.getByRole('button', { name: 'Join and record' })).toBeVisible()
+
+  await banner.getByRole('button', { name: 'Record', exact: true }).click()
+  const consent = page.getByRole('dialog', { name: 'Before you record' })
+  await consent.getByLabel(/participants know/i).check()
+  await consent.getByRole('button', { name: 'Start recording' }).click()
+  await expect(page).toHaveURL(/\/meetings\/[\w-]+\/live$/)
+  await expect(page.getByLabel('Meeting title')).toHaveValue('Design review')
+  await expect(page.getByText('REC', { exact: true })).toBeVisible({ timeout: 15_000 })
+  // Answered, and nothing is asked while recording.
+  await expect(banner).toHaveCount(0)
+  const meetingUrl = page.url().replace(/\/live$/, '')
+  await page.getByRole('button', { name: 'Stop' }).click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await page.goto(meetingUrl)
+  await page.getByRole('tab', { name: 'Details' }).click()
+  await expect(page.getByText('Scheduled', { exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Join' })).toHaveAttribute(
+    'href',
+    'https://example.webex.com/meet/design',
+  )
+  // The event was recorded: it isn't asked again.
+  await expect(banner).toHaveCount(0)
+})

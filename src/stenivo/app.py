@@ -34,6 +34,9 @@ from stenivo.api.routes import (
     topics,
     transcription,
 )
+from stenivo.api.routes import (
+    reminders as reminder_routes,
+)
 from stenivo.api.routes import settings as settings_routes
 from stenivo.api.security import ALLOWED_HOSTS, TokenAuthMiddleware
 from stenivo.audio.backend import AudioBackend
@@ -86,13 +89,15 @@ def create_app(
         services = await Services.start(settings, secret_store, audio_backend, overrides)
         app.state.services = services
         retention = asyncio.create_task(services.retention.run_forever(), name="retention")
+        reminders = asyncio.create_task(services.reminders.run_forever(), name="reminders")
         logger.info("Stenivo started", extra={"version": __version__})
         try:
             yield
         finally:
-            retention.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await retention
+            for task in (retention, reminders):
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
             await services.stop()
             logger.info("Stenivo stopped")
 
@@ -128,6 +133,7 @@ def create_app(
         topics.meeting_router,
         library_chat.router,
         calendar.router,
+        reminder_routes.router,
         export.router,
         retention.router,
     ):

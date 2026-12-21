@@ -42,7 +42,11 @@ afterEach(() => {
 describe('AppShell', () => {
   it('collapses to an icon rail on narrow windows and can expand', async () => {
     mockWidth(true)
-    mockApi({ 'GET /info': APP_INFO, 'GET /session': { meeting_id: null } })
+    mockApi({
+      'GET /info': APP_INFO,
+      'GET /session': { meeting_id: null },
+      'GET /reminders': { reminders: [] },
+    })
     renderShell()
     expect(screen.queryByText("Be present. I'll take notes.")).not.toBeInTheDocument()
     const link = screen.getByRole('link', { name: 'Settings' }) // label kept for screen readers
@@ -57,7 +61,11 @@ describe('AppShell', () => {
 
   it('is expanded on wide windows and offers a skip link', () => {
     mockWidth(false)
-    mockApi({ 'GET /info': APP_INFO, 'GET /session': { meeting_id: null } })
+    mockApi({
+      'GET /info': APP_INFO,
+      'GET /session': { meeting_id: null },
+      'GET /reminders': { reminders: [] },
+    })
     renderShell()
     expect(screen.getByText("Be present. I'll take notes.")).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Skip to content' })).toHaveAttribute('href', '#main')
@@ -70,7 +78,11 @@ describe('AppShell', () => {
       set_on_top: vi.fn().mockResolvedValue(true),
       set_title: vi.fn().mockResolvedValue(undefined),
     }
-    mockApi({ 'GET /info': APP_INFO, 'GET /session': { meeting_id: 'm1' } })
+    mockApi({
+      'GET /info': APP_INFO,
+      'GET /session': { meeting_id: 'm1' },
+      'GET /reminders': { reminders: [] },
+    })
     renderShell()
     act(() => {
       window.pywebview = { api }

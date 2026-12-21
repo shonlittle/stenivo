@@ -13,6 +13,10 @@ from stenivo.secrets import Provider
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
 RETENTION_FIELDS = frozenset({"audio_retention_days", "meeting_retention_days"})
+# Start reminders (M20) depend on these: check the calendar again at once.
+REMINDER_FIELDS = frozenset(
+    {"calendar_enabled", "calendar_ids", "start_reminders", "reminder_lead_minutes"}
+)
 
 
 @router.get("")
@@ -31,6 +35,8 @@ async def update_settings(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if RETENTION_FIELDS & body.keys():
         services.retention.kick()  # apply the new retention now, not tomorrow
+    if REMINDER_FIELDS & body.keys():
+        services.reminders.kick()
     return view
 
 

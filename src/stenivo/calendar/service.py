@@ -10,13 +10,14 @@ import logging
 import os
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from stenivo.calendar.base import CalendarError, CalendarSource
 from stenivo.domain.calendar import (
     CalendarState,
+    UpcomingEvent,
     UpcomingList,
     selected,
     upcoming,
@@ -78,6 +79,23 @@ class CalendarService:
     async def request_access(self) -> CalendarState:
         await self._source.request_access()
         return await self.state()
+
+    async def soon(self, within: timedelta) -> list[UpcomingEvent] | None:
+        """Events under way or starting within ``within``, for start reminders
+        (M20); ``None`` when the calendar is off, not allowed or failed."""
+        values = (await self._settings.get()).values
+        if not values.calendar_enabled or self._source.status() != "granted":
+            return None
+        now = self._clock()
+        try:
+            ids = None
+            if values.calendar_ids:
+                ids = selected(await self._source.calendars(), values.calendar_ids)
+            raw = await self._source.events(now, now + within, ids)
+        except CalendarError as exc:
+            logger.warning("Calendar read failed", extra={"error": str(exc)})
+            return None
+        return upcoming(raw, now, self._zone())
 
     async def upcoming(self) -> UpcomingList:
         values = (await self._settings.get()).values

@@ -265,4 +265,42 @@ describe('SettingsPage', () => {
       expect(calls.some((c) => c.url === '/api/calendar/access')).toBe(false)
     })
   })
+
+  describe('start reminders (M20)', () => {
+    it('is greyed out while the calendar is off', async () => {
+      mockApi(routes())
+      renderPage()
+      const box = await screen.findByRole('checkbox', {
+        name: /Remind me to record when a calendar meeting starts/,
+      })
+      expect(box).toBeChecked()
+      expect(box).toBeDisabled()
+      expect(screen.getByRole('combobox', { name: 'Remind me' })).toBeDisabled()
+    })
+
+    it('turns reminders off and sets the lead time', async () => {
+      const on = { ...SETTINGS, values: { ...SETTINGS.values, calendar_enabled: true } }
+      const { calls } = mockApi(
+        routes({
+          'GET /settings': on,
+          'GET /calendar': { enabled: true, status: 'granted', calendars: [], selected_ids: [] },
+          'PATCH /settings': (init: RequestInit | undefined) => ({
+            ...on,
+            values: { ...on.values, ...(JSON.parse(String(init?.body)) as object) },
+          }),
+        }),
+      )
+      renderPage()
+      const lead = await screen.findByRole('combobox', { name: 'Remind me' })
+      expect(lead).toHaveValue('1')
+      await userEvent.selectOptions(lead, '5 minutes before')
+      await waitFor(() => expect(patches(calls)).toEqual([{ reminder_lead_minutes: 5 }]))
+      await userEvent.click(
+        screen.getByRole('checkbox', {
+          name: /Remind me to record when a calendar meeting starts/,
+        }),
+      )
+      await waitFor(() => expect(patches(calls).at(-1)).toEqual({ start_reminders: false }))
+    })
+  })
 })

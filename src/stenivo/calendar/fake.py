@@ -1,4 +1,4 @@
-"""A calendar without macOS: scripted events for tests, two demo events for the demo."""
+"""A calendar without macOS: scripted events for tests, demo events for the demo."""
 
 from __future__ import annotations
 
@@ -59,8 +59,13 @@ class FakeCalendarSource:
         ]
 
 
-def demo_events(now: Callable[[], datetime] = lambda: datetime.now(UTC)) -> list[RawEvent]:
-    """One meeting under way and one tomorrow morning, plus two the list leaves out."""
+def demo_events(
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    *,
+    starting_at: datetime | None = None,
+) -> list[RawEvent]:
+    """One meeting under way and one tomorrow morning, plus two the list leaves
+    out; with ``starting_at``, also one that starts then (for start reminders)."""
     current = now().replace(second=0, microsecond=0)
     local = current.astimezone()
     tomorrow = (local + timedelta(days=1)).replace(hour=10, minute=0)
@@ -69,7 +74,7 @@ def demo_events(now: Callable[[], datetime] = lambda: datetime.now(UTC)) -> list
         RawAttendee(name="Ravi Shah", email="ravi@example.com"),
         RawAttendee(is_me=True, email="me@example.com"),
     ]
-    return [
+    events = [
         RawEvent(
             id="demo-sync",
             calendar_id="work",
@@ -108,7 +113,24 @@ def demo_events(now: Callable[[], datetime] = lambda: datetime.now(UTC)) -> list
             declined=True,
         ),
     ]
+    if starting_at is not None:
+        events.append(
+            RawEvent(
+                id="demo-design",
+                calendar_id="work",
+                title="Design review",
+                start=starting_at,
+                end=starting_at + timedelta(minutes=30),
+                organizer=team[1],
+                attendees=[team[1], team[2]],
+                url="https://example.webex.com/meet/design",
+            )
+        )
+    return events
 
 
-def demo_source() -> FakeCalendarSource:
-    return FakeCalendarSource(demo_events)
+def demo_source(now: Callable[[], datetime] = lambda: datetime.now(UTC)) -> FakeCalendarSource:
+    """The demo calendar; "Design review" starts a minute after launch, so the
+    start reminder shows straight away (its lead time is a minute by default)."""
+    starting_at = now() + timedelta(minutes=1)
+    return FakeCalendarSource(lambda: demo_events(now, starting_at=starting_at))

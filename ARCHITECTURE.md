@@ -132,6 +132,7 @@ src/stenivo/
     eventkit.py           # EventKit (PyObjC): access status/request, calendars, events, one worker thread
     fake.py               # FakeCalendarSource (tests), demo events (STENIVO_CALENDAR=fake)
     service.py            # CalendarService: settings + source → state, Upcoming list (counts-only logs)
+    reminders.py          # M20: ReminderService, start reminders checked on the minute
   session/
     controller.py         # SessionController finite-state machine
     recovery.py           # interrupted-meeting detection & resume
@@ -151,10 +152,10 @@ src/stenivo/
     deps.py auth.py
     routes/ meetings.py session.py notes.py chat.py library_chat.py export.py action_items.py
             devices.py settings.py templates.py retention.py followup.py prep.py topics.py
-            calendar.py
+            calendar.py reminders.py
     ws.py
   session/power.py        # keep-awake while recording (caffeinate), sleep detection
-  session/notify.py       # "has the meeting ended?": macOS notification, window to front
+  session/notify.py       # Notifier: "has the meeting ended?" / "a meeting is starting" (no content), window to front
   desktop.py              # stenivo-app: server thread + pywebview window (on top, title)
   tools/soak.py           # stenivo-soak: long-run memory / CPU / latency vs budgets
   tools/speakers_check.py # stenivo-speakers-check: voice separation accuracy (synthetic voices)
@@ -595,7 +596,33 @@ itself be a video link) is stored as `meetings.calendar_event_id`,
 `scheduled_start`, `scheduled_end` (UTC) and `join_url`, and returned on
 `MeetingDetail`. Emails go with the names the user kept. Not in the v1
 export; event content is never logged (counts and timings only). No AI call,
-no writing to the calendar, nothing starts or reminds by itself.
+no writing to the calendar, nothing starts by itself.
+
+### Start reminders (M20, D53–D56)
+
+`calendar.ReminderService` runs from the app lifespan: it checks one second
+past every minute (events start on the minute), and at once when a calendar
+or reminder setting is saved or calendar access is granted (`kick()`). A
+check reads only events under way or starting within the lead time plus a
+minute (`CalendarService.soon`), looks up the meetings already made from
+those occurrences (`MeetingRepository.for_events`: a recorded one wins,
+else the newest draft) and asks the pure `domain.reminders.due` which to
+ask about: events with another attendee or a video link (no solo blocks),
+from `reminder_lead_minutes` (0, 1, 2 or 5; default 1) before the start
+until 10 minutes after it (and never after the end), nothing while a
+recording runs, nothing for an event already recorded, a linked draft
+offered to start. A reminder new since the last check calls
+`Notifier.meeting_starting()` once — a fixed notification ("A meeting on
+your calendar is starting. Open Stenivo to record it.", no title or names)
+and the desktop window to the front. Asked and dismissed occurrences are
+kept in memory for the day, so a restart may ask again and nothing is
+stored (D56). `record` makes the meeting the way New meeting does
+(`MeetingCreate` with the event's title, attendees with emails and
+`CalendarLink`; default type, template and mode) or takes the linked draft,
+then `SessionController.start`; a start problem comes back as `error` with
+the meeting left as a draft, as on New meeting. Nothing records without a
+click, and the UI shows the consent reminder first. Logs carry counts,
+timings and meeting ids only.
 
 ## 8. Session lifecycle
 
@@ -628,7 +655,7 @@ no writing to the calendar, nothing starts or reminds by itself.
   words, English) in the last 30 s of speech followed by 60 s without speech,
   or on `end_silence_minutes` (10) without speech; never while paused. The
   controller then publishes `session.end_check` (reason, seconds left,
-  seconds silent), keeps it in the snapshot, and calls the `EndNotifier`
+  seconds silent), keeps it in the snapshot, and calls the `Notifier`
   (`osascript` notification with no meeting content; in the desktop app the
   window is brought to the front). Speech before the deadline withdraws it;
   `POST …/session/keep` answers it (optionally "don't ask in this meeting");
@@ -761,7 +788,10 @@ REST (`/api`, JSON, Pydantic models, token header):
 | GET | `/calendar` | on/off, macOS access (`not_asked`, `granted`, `denied`, `restricted`, `unavailable`), calendars (when granted), chosen ids |
 | POST | `/calendar/access` | ask macOS for access (its prompt appears once; then it just reports) |
 | GET | `/calendar/upcoming` | events from now to the end of tomorrow (`day`, attendees, `join_url`); empty with `reason` when off, not allowed or unreadable |
-| GET/PATCH | `/settings` | non-secret settings (a retention change wakes the retention job) |
+| GET | `/reminders` | open start reminders (event title, times, attendees, `join_url`, `draft_id`); empty when off or recording |
+| POST | `/reminders/record` | `{id, join}`: make the meeting from the event (or start its draft) and record; returns `meeting_id`, `join_url` when `join`, `error` if it didn't start; 404 once closed. Ids go in the body because calendar ids can contain `/` |
+| POST | `/reminders/dismiss` | `{id}`: *Not this one* (not asked again today) |
+| GET/PATCH | `/settings` | non-secret settings (a retention change wakes the retention job; a calendar or reminder change checks reminders at once) |
 | GET | `/retention`, `/retention/preview?audio_retention_days=&meeting_retention_days=` | last run and its counts / what those settings would delete now (counts only) |
 | POST | `/retention/run` | clean up now |
 | GET | `/info` | app version and where the *next* meeting is processed (from Settings) |
@@ -801,6 +831,12 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
   the panes (focused, not a live region) shows why, the countdown, *Stop now*,
   *Keep recording* and *Don't ask in this meeting*; a meeting it stopped says
   so on its detail page, with the time anyone last spoke.
+- **Start reminder** (M20): a banner under the header on every page, polled
+  every 15 s and on window focus: "Record this meeting? Pricing review ·
+  10:00–10:30 · 3 people" with *Record*, *Join and record* (when there is a
+  link; opens it in the click itself so it isn't blocked as a pop-up) and
+  *Not this one*. Recording goes through the consent reminder, then opens
+  the live page (with the start problem, if any).
 - **New meeting**: *Upcoming* (M19, when the calendar is on: Happening now,
   Later today, Tomorrow; time, title, number of people, a video icon; or why
   it can't be read, linking to Settings > Calendar); picking an event fills
@@ -846,7 +882,8 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
   Whisper size + download), AI notes (provider, write-only API key, models,
   frequency, default template, find topics), Meeting end (on/off, silence wait, countdown),
   Calendar (on/off — asks macOS once —, access status with how to fix a
-  denial and *Check again*, calendars to use), Retention (preview + confirm),
+  denial and *Check again*, calendars to use, the start reminder and its lead
+  time), Retention (preview + confirm),
   Appearance.
   Each field saves on change; environment-locked fields are read-only. Device
   and model changes apply to the next recording; a meeting in progress keeps
@@ -877,8 +914,11 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
   data; the start screen states "Audio stays on this Mac" vs "Audio is sent to
   <provider>".
 - No auto-start, no calendar-triggered recording, no auto-sharing. The
-  calendar (M19) is read only when New meeting opens, never written, and
-  event notes are only searched for a video link.
+  calendar (M19) is read when New meeting opens and, with start reminders
+  (M20), once a minute for the next few minutes' events; it is never
+  written, and event notes are only searched for a video link. A reminder
+  only asks: recording needs a click and the consent reminder, and its
+  notification carries no event content.
 - Data dir outside the repo; `.gitignore` additionally blocks `*.db`, audio,
   `.env`, exports.
 
