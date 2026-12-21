@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 
 import { ApiKeyField } from '../components/ApiKeyField'
 import { CalendarSettings } from '../components/CalendarSettings'
+import { ConnectionsSettings } from '../components/ConnectionsSettings'
 import { ModelGate } from '../components/ModelGate'
 import { RetentionSettings } from '../components/RetentionSettings'
 import { useTheme } from '../hooks/useTheme'
@@ -328,6 +329,8 @@ export function SettingsPage() {
       </Section>
 
       <CalendarSettings {...props} />
+
+      <ConnectionsSettings {...props} />
 
       <Section title="Retention" description="Everything is stored only on this Mac.">
         <RetentionSettings values={values} locked={locked} save={save} field={field} />

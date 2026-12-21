@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import Float, String, delete, func, literal, select, text, update
+from sqlalchemy import Float, String, delete, func, literal, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
 
@@ -40,6 +40,8 @@ from stenivo.storage.fts import to_fts_query
 from stenivo.storage.transcripts import GAP_PROVIDER
 
 logger = logging.getLogger(__name__)
+
+MAX_PERSON_WORDS = 6
 
 # meeting_fts hits (title, notes, summary...) outrank transcript hits.
 _SEARCH_SQL = """
@@ -134,8 +136,31 @@ class MeetingRepository:
             found[event_id] = (meeting_id, MeetingStatus(status))
         return found
 
-    async def list(self, query: MeetingQuery) -> MeetingPage:
+    async def list(
+        self,
+        query: MeetingQuery,
+        *,
+        statuses: Collection[MeetingStatus] | None = None,
+        person: str | None = None,
+    ) -> MeetingPage:
+        """``statuses`` and ``person`` are for the MCP server (M21): only these
+        statuses, and a participant whose name or email holds every word."""
         stmt: Select[m.Meeting] = select(m.Meeting)
+        if statuses is not None:
+            stmt = stmt.where(m.Meeting.status.in_([s.value for s in statuses]))
+        for word in (person or "").split()[:MAX_PERSON_WORDS]:
+            like = f"%{_escape_like(word.lower())}%"
+            stmt = stmt.where(
+                select(m.Participant.id)
+                .where(
+                    m.Participant.meeting_id == m.Meeting.id,
+                    or_(
+                        func.lower(m.Participant.display_name).like(like, escape="\\"),
+                        func.lower(func.coalesce(m.Participant.email, "")).like(like, escape="\\"),
+                    ),
+                )
+                .exists()
+            )
         meeting_date = func.coalesce(m.Meeting.started_at, m.Meeting.created_at)
 
         fts = to_fts_query(query.q)
@@ -494,6 +519,10 @@ async def _load(session: AsyncSession, meeting_id: str) -> m.Meeting:
     if meeting is None:
         raise NotFoundError("This meeting no longer exists. It may have been deleted.")
     return meeting
+
+
+def _escape_like(word: str) -> str:
+    return word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _list_item(meeting: m.Meeting) -> MeetingListItem:

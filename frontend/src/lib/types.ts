@@ -504,6 +504,9 @@ export interface UserSettings {
   calendar_ids: string[]
   start_reminders: boolean
   reminder_lead_minutes: 0 | 1 | 2 | 5
+  // Connections (M21): MCP apps may read finished meetings
+  mcp_enabled: boolean
+  mcp_transcripts: boolean
   theme: ThemePreference
 }
 
@@ -716,4 +719,13 @@ export interface MeetingTopics {
   topics: MeetingTopic[]
   scan: { status: 'done' | 'failed'; error: string | null; scanned_at: string } | null
   busy: boolean
+}
+
+/** M21: what to paste into an MCP client; a command path, never a secret. */
+export interface McpClientConfig {
+  command: string
+  args: string[]
+  env: Record<string, string>
+  claude_desktop: string
+  claude_code: string
 }

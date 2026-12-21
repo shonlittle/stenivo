@@ -7,7 +7,9 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Body, HTTPException, Response, status
 
 from stenivo.api.deps import ServicesDep
+from stenivo.domain.mcp_access import McpClientConfig
 from stenivo.domain.user_settings import CredentialIn, CredentialStatus, SettingsView
+from stenivo.mcp.config import mcp_client_config
 from stenivo.secrets import Provider
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -38,6 +40,12 @@ async def update_settings(
     if REMINDER_FIELDS & body.keys():
         services.reminders.kick()
     return view
+
+
+@router.get("/mcp-config")
+async def mcp_config(services: ServicesDep) -> McpClientConfig:
+    """What to paste into Claude Desktop or Claude Code (M21): a path, no secrets."""
+    return mcp_client_config(services.env)
 
 
 @router.get("/credentials")

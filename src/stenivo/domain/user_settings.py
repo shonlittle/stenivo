@@ -53,6 +53,9 @@ class UserSettings(BaseModel):
     # Start reminders (M20): ask to record when a calendar meeting starts
     start_reminders: bool = True
     reminder_lead_minutes: Literal[0, 1, 2, 5] = 1
+    # Connections (M21): let MCP apps (Claude Desktop, Claude Code) read finished meetings
+    mcp_enabled: bool = False
+    mcp_transcripts: bool = False
     # Appearance
     theme: Theme = "system"
 

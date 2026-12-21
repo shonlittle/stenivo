@@ -88,6 +88,11 @@ the conversation. No bot joins your call.
   Stenivo searches all your finished meetings, reads the best matches and
   answers with links that open each meeting at the line it cites. Narrow it by
   date or meeting type; conversations are kept so you can come back to them.
+- **Use your meetings in Claude**: turn on Settings > Connections and Claude
+  Desktop, Claude Code or another MCP app can search your finished meetings
+  and read their summaries, notes, action items and topics (and transcripts,
+  if you allow them), citing each meeting by title and date. Read-only, off
+  until you turn it on, and it works whether or not Stenivo is open.
 - Post-meeting summary, consolidation and deduplication.
 - Searchable meeting history; export to Markdown, plain text, JSON, or clipboard.
 - Light and dark themes.
@@ -110,6 +115,11 @@ the conversation. No bot joins your call.
   parts of up to 12 meetings (titles, dates, participants, summaries and the
   matching transcript lines). The search itself runs on your Mac. Conversations
   are kept until you delete them and are never logged.
+- With **Connections** turned on, an MCP app you connected (Claude Desktop,
+  Claude Code) can read your finished meetings, and what it reads goes on to
+  that app's AI provider. Transcripts are shared only if you also turn on
+  *Include transcripts*. Drafts and meetings still recording are never shown,
+  nothing can be changed, and turning it off stops access at once.
 - Delete any meeting and all its data at any time.
 
 Recording laws differ by jurisdiction. Tell participants when you record.
@@ -244,6 +254,25 @@ again* in Settings. `STENIVO_CALENDAR=fake` shows demo events instead, one
 of them starting a minute after launch so the start reminder shows (the demo
 and the end-to-end tests); `STENIVO_CALENDAR=off` hides the list.
 
+### Connecting Claude Desktop or Claude Code
+
+Turn on **Settings ▸ Connections ▸ Let Claude and other MCP apps read my
+meetings**. The section then shows the setup for this install, each with a
+*Copy* button:
+
+- **Claude Desktop**: paste the JSON into `claude_desktop_config.json`
+  (Claude Desktop ▸ Settings ▸ Developer ▸ Edit Config) and restart Claude
+  Desktop.
+- **Claude Code**: run the `claude mcp add …` line once in a terminal.
+
+Then ask, for example, "What did we decide about pricing last month?" or
+"Draft a status update from this week's meetings". The app starts
+`stenivo-mcp` itself and talks to it over stdin/stdout; it opens Stenivo's
+database read-only and needs no network port, so Stenivo doesn't have to be
+running. Its tools: `search_meetings`, `get_meeting`, `list_action_items`,
+`list_topics`, `get_topic` and, with *Include transcripts* on,
+`get_transcript`. Turn Connections off and the next request is refused.
+
 ### Microphone permission
 
 macOS asks for microphone access the first time you record. With
@@ -281,6 +310,7 @@ development are documented in [.env.example](.env.example).
 | Find topics after each meeting | on: one small AI call per meeting, from its summary and notes (Settings > AI notes) |
 | Upcoming meetings from Calendar | off; turning it on asks macOS for calendar access once (Settings > Calendar) |
 | Remind me to record when a calendar meeting starts | on once the calendar is on, 1 minute before; asks, never records by itself (Settings > Calendar) |
+| Let Claude and other MCP apps read my meetings | off; transcripts need a second switch (Settings > Connections) |
 
 Past meetings are under **Meeting History**: search them, open one to read the
 summary, transcript and notes, match speaker labels to participants (or mark
