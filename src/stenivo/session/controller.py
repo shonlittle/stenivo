@@ -69,7 +69,7 @@ from stenivo.notes.finalize import Finalizer
 from stenivo.notes.service import NotesService
 from stenivo.notes.topics import TopicService
 from stenivo.session.hub import EventHub
-from stenivo.session.notify import EndNotifier, NoNotifier
+from stenivo.session.notify import NoNotifier, Notifier
 from stenivo.session.power import KeepAwake, NoKeepAwake, SleepDetector
 from stenivo.storage.errors import ConflictError
 from stenivo.storage.sessions import SessionStore
@@ -177,7 +177,7 @@ class SessionController:
         finalizer: Finalizer | None = None,
         keep_awake: KeepAwake | None = None,
         voices: SpeakerModelManager | None = None,
-        notifier: EndNotifier | None = None,
+        notifier: Notifier | None = None,
         topics: TopicService | None = None,
     ) -> None:
         self._env = env
@@ -196,7 +196,7 @@ class SessionController:
         self._finalizer = finalizer
         self._topics = topics
         self._keep_awake: KeepAwake = keep_awake or NoKeepAwake()
-        self._notifier: EndNotifier = notifier or NoNotifier()
+        self._notifier: Notifier = notifier or NoNotifier()
         self._auto_stops: set[asyncio.Task[None]] = set()
         self._active: _Active | None = None
         self._lock = asyncio.Lock()

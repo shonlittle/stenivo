@@ -50,6 +50,9 @@ class UserSettings(BaseModel):
     # Upcoming meetings (M19): read the Mac's Calendar; no ids = every calendar
     calendar_enabled: bool = False
     calendar_ids: list[CalendarId] = Field(default=[], max_length=500)
+    # Start reminders (M20): ask to record when a calendar meeting starts
+    start_reminders: bool = True
+    reminder_lead_minutes: Literal[0, 1, 2, 5] = 1
     # Appearance
     theme: Theme = "system"
 

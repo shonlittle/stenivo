@@ -19,7 +19,9 @@ async def get_calendar(services: ServicesDep) -> CalendarState:
 @router.post("/access")
 async def request_access(services: ServicesDep) -> CalendarState:
     """Ask macOS for calendar access (its prompt appears once; later calls just report)."""
-    return await services.calendar.request_access()
+    state = await services.calendar.request_access()
+    services.reminders.kick()  # access may have just been granted (M20)
+    return state
 
 
 @router.get("/upcoming")

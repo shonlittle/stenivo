@@ -18,6 +18,7 @@ const ROUTES = {
     message: null,
   },
   'GET /session': { meeting_id: null },
+  'GET /reminders': { reminders: [] },
   'GET /settings/credentials': [{ provider: 'anthropic', configured: false, source: 'none' }],
   'GET /settings': SETTINGS,
   'GET /retention': RETENTION,

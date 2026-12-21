@@ -80,6 +80,8 @@ export const SETTINGS = {
     find_topics: true,
     calendar_enabled: false,
     calendar_ids: [] as string[],
+    start_reminders: true,
+    reminder_lead_minutes: 1,
     theme: 'system',
   },
   locked: [] as string[],

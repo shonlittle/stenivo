@@ -23,7 +23,9 @@ built (PR #19 merged); it waits for the user's check in the desktop app (window 
 front, notification). M18 (recurring topics, D41–D44 approved 2026-12-15) is done (PR #20,
 live check passed 2026-12-19). M19 (upcoming meetings from the Mac's Calendar, D49–D52
 approved 2026-12-19) is built; it waits for the user's check of the macOS permission prompt
-and their own calendars.
+and their own calendars (PR #21 merged). M20 (start reminders from the calendar, D53–D56
+approved 2026-12-20) is built; it waits for the user's check of the notification and the
+window coming forward in Stenivo.app with a real calendar meeting.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -81,6 +83,10 @@ and their own calendars.
 | D50 | Where events come from (approved 2026-12-19) | The Mac's own Calendar through EventKit, read-only: it already has whatever accounts the user added (iCloud, Google, Exchange/Outlook), so there is no sign-in, no token and no network call of ours. Off until the user turns it on in Settings, which asks macOS for calendar access once; the user picks which calendars count (all by default). Without access, or turned off, New meeting is as today | Google Calendar and Microsoft Graph APIs (OAuth sign-in per account, tokens in the Keychain, network calls, app registration with each provider); import an `.ics` file or subscription URL (no permission, but manual and stale); none | M19 |
 | D51 | What is read, and what is kept (approved 2026-12-19) | Read when New meeting opens, never copied wholesale: events from now to the end of tomorrow that have a start time (not all-day), aren't declined and aren't cancelled — title, start and end, attendees' names and emails (the organiser included; the user's own entry is "Me"), and a video link (Zoom, Meet, Teams, Webex) found in the event's URL, location or notes. Only the link is taken from the notes; the notes themselves (agendas, dial-in codes) are never stored or sent anywhere. A meeting made from an event keeps the event's id and its scheduled start and end. Never logged; not in the v1 export | Also copy the event notes into *My notes* (useful agendas, but content nobody chose to save, often with dial-in codes); keep a synced copy of the calendar in SQLite (works offline; a second copy of personal data to keep in step); the next 7 days (more scrolling, little use on New meeting) | M19 |
 | D52 | Where it shows (approved 2026-12-19) | New meeting gets an *Upcoming* list above the form (happening now first, then today, then tomorrow; time, title, number of people, the video link). Picking one fills the title and participants (names and emails), shows the scheduled time, and leaves type, template and mode as the user's defaults; *Start recording* and *Save for later* work as now, so the Prep tab has the right people at once. A meeting from an event shows "Scheduled 10:00–10:30" on its Details tab and *Join* opens the video link. Nothing starts by itself | Fill the form automatically from the event happening now (fast, but wrong when two overlap or the user records something else); a notification a minute before each event ("Start recording?": needs a running timer, and on a busy day it nags); guess the meeting type from the title or the number of people | M19 |
+| D53 | Next milestone (approved 2026-12-20) | M20 = start reminders from the calendar: the other half of M17. M17 stops recordings people forget to stop; recordings people forget to *start* are lost for good. M19 means Stenivo now knows when a meeting begins, so at that moment it can ask "Record this meeting?" and one click starts the recording with the title and people already filled in. No AI call, no audio hardware beyond M2–M10, no live API test; it reuses M17's notifier and M19's calendar | MCP server over the meeting store (Phase 3: Claude Desktop/Code could read meetings, notes and action items; a new local surface to secure); local LLM provider (Ollama/MLX, Phase 3: notes without the cloud, but slower and weaker on a laptop); per-app audio capture on the tap (Phase 1.5) | M20 |
+| D54 | Which events get a reminder, and when (approved 2026-12-20) | Timed events from the chosen calendars (M19's rules: not all-day, declined or cancelled) that look like meetings: at least one other attendee or a video link, so focus blocks and reminders to yourself are skipped. The reminder comes 1 minute before the start (setting: at the start, 1, 2 or 5 minutes before). It is asked once per occurrence, and never while a recording is running or when a meeting already recorded that event. If a draft saved for later is linked to the event, the reminder offers to start that draft so its prep stays with it. The calendar is checked once a minute in the backend, only while the calendar and reminders are on | Every timed event, including solo blocks (more noise); only events with a video link (misses in-person meetings); several reminders per event (nagging) | M20 |
+| D55 | What the reminder does (approved 2026-12-20) | It asks and never records on its own: recording people needs the user's intent, and a calendar event isn't always held. As in M17, the backend does the asking so it works with the window hidden. A macOS notification says "A meeting on your calendar is starting. Open Stenivo to record it.", with no title or names, because notifications show on the lock screen and stay in Notification Center. In the desktop app the window comes to the front. An app-wide banner on any page shows the title and time, with three buttons: *Record* creates the meeting from the event and starts recording with the user's defaults for type, template and mode; *Join and record* also opens the video link; *Not this one* dismisses it. The banner goes away on its own 10 minutes after the start | Start recording automatically at the start time (records cancelled or skipped meetings, plus the consent problem); put the event title in the notification (handier, but shows on the lock screen and when sharing the screen); a banner on New meeting only (missed when another page is open) | M20 |
+| D56 | Settings, and what is remembered (approved 2026-12-20) | One setting, "Remind me to record when a calendar meeting starts", plus the lead time. It's on by default once the calendar is turned on, because turning on the calendar is already the opt-in, and it shows in Settings › Calendar. Reminders already asked or dismissed are kept in memory for the day by occurrence id, so a restart can ask again and nothing new is stored (no migration). Logs carry only the occurrence count and timings | Off by default (few would find it); store dismissals in SQLite (survives a restart, but needs a migration for little gain); a snooze button (more states, one more decision) | M20 |
 
 ## 2. Assumptions (low-risk, reversible — proceeding unless told otherwise)
 
@@ -1191,6 +1197,95 @@ Not in M19: Google or Microsoft sign-in, writing to the calendar, starting
 or stopping recordings from the schedule, reminders before meetings,
 recurring-series links beyond what M16's title series already does.
 
+### M20 — Start reminders from the calendar ◐ (built; manual check pending)
+Why: M17 stops recordings that are left running, but a recording that was
+never started can't be recovered. In daily use the call starts, people
+talk, and Stenivo only gets opened halfway through, or not at all. Since
+M19, Stenivo knows when each meeting starts, so it can ask at that moment,
+and the meeting it records already has its title, people and join link.
+How it fits: a pure `domain.reminders` rule (D54) picks which events are
+due from M19's upcoming list, the current recording and today's meetings.
+A `ReminderService` runs a 60-second loop with an injectable clock: it
+reads the calendar through `CalendarService`, remembers what it has
+already asked, and announces each reminder on an app-wide event channel.
+Getting the user's attention reuses M17's notifier (a notification with no
+content, and the window to the front). Starting goes through
+`SessionController` like the Start button. No AI call. Event content is
+never logged.
+Tasks:
+1. Rule (D54), pure: `due(events, now, lead, recording, linked)` returns
+   events that start within the lead time or are under way by up to 10
+   minutes. It keeps only events with another attendee or a video link,
+   and skips those already asked or dismissed, those recorded by a
+   meeting, and all of them while a recording is running. It marks events
+   that have a linked draft. Tested with a fake clock, including DST and
+   midnight.
+2. Service (D54, D56): `ReminderService` checks every 60 s while
+   `calendar_enabled` and `start_reminders` are on. It keeps a per-day set
+   of asked and dismissed occurrence ids in memory, and exposes `active()`
+   (the open reminders), `dismiss(id)` and `record(id, join)`. It never
+   raises into the loop: a calendar error is logged by type and retried at
+   the next minute.
+3. Notifier (D55): `EndNotifier` becomes a small `Notifier` with
+   `meeting_may_have_ended()` and `meeting_starting()`, each with its own
+   fixed message and no event content, plus the fake and no-op versions.
+4. Start (D55): `record` creates the meeting from the event (M19's
+   `MeetingCreate.event`, the user's defaults), or uses the linked draft,
+   then starts it through `SessionController`. It returns the meeting id
+   and, for *Join and record*, the join link for the page to open. A
+   reminder whose event started more than 10 minutes ago is closed.
+5. API and events: `GET /api/reminders` (the open reminders: title, start,
+   end, people count, has link, linked draft), `POST
+   /api/reminders/{id}/record` (with `join: bool`) and `POST
+   /api/reminders/{id}/dismiss`. Occurrence ids are validated like M19's.
+   The UI polls every 15 s, plus once when the window gets focus; the
+   notifier covers a hidden window.
+6. Settings (D56): `start_reminders` (on) and `reminder_lead_minutes`
+   (0, 1, 2, 5; default 1), in Settings › Calendar under the calendar
+   switch, greyed out while the calendar is off.
+7. UI (D55): an app-wide banner in the layout, polite and keyboard
+   reachable, showing "Pricing review · 10:00–10:30 · 3 people" with
+   *Record*, *Join and record* (only when there is a link) and *Not this
+   one*. *Record* goes to the live page. The banner doesn't show on the
+   live page of a running recording.
+8. Demo: in `STENIVO_CALENDAR=fake`, a demo event that starts 1 minute
+   after launch, so the banner can be seen and tested in Playwright.
+9. Docs: README (reminders, how to turn them off), ARCHITECTURE (rule,
+   service, API, notifier).
+Acceptance: with the calendar on, a meeting with other people produces a
+notification and a banner 1 minute before it starts, and the window comes
+forward. *Record* starts a recording whose title and people come from the
+event. *Join and record* also opens the Zoom link. *Not this one* doesn't
+ask again that day. No reminder comes for an all-day event, a declined
+event, a solo focus block, an event already recorded, or anything while
+another recording runs. A saved draft for the event is the meeting that
+starts. With reminders or the calendar off, nothing is asked.
+Tests: the rule (lead times, under way up to 10 minutes, solo blocks,
+linked drafts, already recorded, a recording running, DST); the service
+with a fake clock and fake calendar (asks once, dismiss, restart
+forgetting, a calendar error retried, the setting off); the notifier
+called once per reminder with no content; API validation; record and join
+through the controller; frontend component tests for the banner and
+settings; a Playwright flow on the demo event. Manual (needs the user):
+the notification and the window coming forward in Stenivo.app with a real
+calendar meeting.
+Not in M20: starting a recording with no click, reminders for events not
+on the Mac's Calendar, snooze, notification action buttons, detecting
+that the call app has joined.
+Built 2026-12-20. Differences from the tasks above: *Record* and *Join and
+record* show the usual consent reminder before anything records (the
+same dialog as New meeting); the occurrence id goes in the request body
+(`POST /api/reminders/record` `{id, join}`, `POST /api/reminders/dismiss`
+`{id}`) rather than the path, because calendar ids (Exchange's especially)
+can contain "/"; the loop checks one second past each minute and also at
+once when a calendar or reminder setting is saved or access is granted, so
+turning the calendar on shows a reminder that is already due; the banner
+lists the attendees count from the event (the user's own entry included,
+as on New meeting); `EndNotifier` became `Notifier`. Not checked here
+(needs the user, in Stenivo.app with a real calendar meeting): the
+notification appearing, the window coming forward, and *Join and record*
+opening the link in the default browser from the desktop window.
+
 ## 4. Phase 1.5 (after Phase 1 sign-off)
 - Swift Core Audio process-tap helper (`native/`), `TapHelperSource`, removes BlackHole requirement — planned as M10 above.
 - Cloud STT provider if not done in M3b.
@@ -1261,3 +1356,6 @@ MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile compa
 | 2026-12-19 | PR #20 merged (M18). M19 (upcoming meetings from the Mac's Calendar) planned; D49–D52 open. |
 | 2026-12-19 | D49–D52 approved with the recommended options. |
 | 2026-12-19 | M19 built: `domain.calendar` (window to local midnight after tomorrow, no all-day/declined/cancelled, attendees once with "Me" last and "Last, First" turned round, video links from URL/location/notes), `calendar/` (EventKit source on one worker thread, fake + demo, `CalendarService`), settings `calendar_enabled`/`calendar_ids`, migration 0010 (meeting's event id, schedule, join link; native DROP COLUMN downgrade), `/api/calendar` routes, `MeetingCreate.event`, Upcoming on New meeting, *Scheduled* + *Join* on Details, Settings > Calendar, Info.plist calendar strings, docs. Checks: 753 pytest, 139 Vitest, Playwright 9 + 2. Manual (user): the macOS prompt in Stenivo.app and from `scripts/dev.sh`, real iCloud and Google/Exchange calendars. |
+| 2026-12-20 | PR #21 merged (M19). M20 (start reminders from the calendar) planned; D53–D56 open. |
+| 2026-12-20 | D53–D56 approved with the recommended options. |
+| 2026-12-20 | M20 built: `domain.reminders` (events with another attendee or a video link, from the lead time to 10 min after the start, nothing while recording or for a recorded event, a saved draft offered), `ReminderService` (checks on the minute and when settings or access change, memory-only asked/dismissed, notification without content, record through `MeetingCreate` + `SessionController`), `Notifier.meeting_starting`, `/api/reminders` routes, settings `start_reminders`/`reminder_lead_minutes`, the app-wide banner with consent, Settings > Calendar controls, a demo event starting after launch, docs. Checks: 788 pytest, 149 Vitest, Playwright 10 + 2. Manual (user): notification, window forward and *Join and record* in Stenivo.app with a real calendar meeting. |

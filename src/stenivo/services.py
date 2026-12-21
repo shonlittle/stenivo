@@ -9,6 +9,7 @@ from stenivo.audio.backend import AudioBackend, SoundDeviceBackend
 from stenivo.calendar.base import CalendarSource
 from stenivo.calendar.eventkit import EventKitCalendarSource
 from stenivo.calendar.fake import FakeCalendarSource, demo_source
+from stenivo.calendar.reminders import ReminderService
 from stenivo.calendar.service import CalendarService
 from stenivo.chat.library import LibraryChatService
 from stenivo.chat.service import ChatService
@@ -25,7 +26,7 @@ from stenivo.notes.topics import TopicService
 from stenivo.secrets import Credentials, KeychainSecretStore, MemorySecretStore, SecretStore
 from stenivo.session.controller import SessionController, SourceFactory
 from stenivo.session.hub import EventHub
-from stenivo.session.notify import EndNotifier, MacNotifier
+from stenivo.session.notify import MacNotifier, Notifier
 from stenivo.session.power import KeepAwake, NoKeepAwake, default_keep_awake
 from stenivo.storage.action_items import ActionItemRepository
 from stenivo.storage.chat import ChatRepository
@@ -59,7 +60,7 @@ class Overrides:
     llm_factory: Callable[[UserSettings], LLMProvider] | None = None
     notes_poll_seconds: float | None = None
     keep_awake: KeepAwake | None = None
-    notifier: EndNotifier | None = None
+    notifier: Notifier | None = None
     calendar_source: CalendarSource | None = None
 
 
@@ -88,8 +89,9 @@ class Services:
     topics: TopicService
     library_chat: LibraryChatService
     calendar: CalendarService
+    reminders: ReminderService
     sessions: SessionController
-    notifier: EndNotifier
+    notifier: Notifier
     recovered: tuple[str, ...]  # meetings found interrupted at startup
 
     @classmethod
@@ -209,6 +211,14 @@ class Services:
             notifier=notifier,
             topics=topics,
         )
+        calendar = CalendarService(o.calendar_source or _calendar_source(env), settings)
+        reminders = ReminderService(
+            calendar=calendar,
+            settings=settings,
+            meetings=meetings,
+            sessions=sessions,
+            notifier=notifier,
+        )
         return cls(
             env=env,
             db=db,
@@ -232,7 +242,8 @@ class Services:
             prep=prep,
             topics=topics,
             library_chat=library_chat,
-            calendar=CalendarService(o.calendar_source or _calendar_source(env), settings),
+            calendar=calendar,
+            reminders=reminders,
             sessions=sessions,
             notifier=notifier,
             recovered=tuple(recovered),

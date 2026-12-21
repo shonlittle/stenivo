@@ -118,6 +118,32 @@ export interface UpcomingList {
   reason: 'off' | 'not_asked' | 'denied' | 'restricted' | 'unavailable' | 'error' | null
 }
 
+// --- Start reminders from the calendar (M20) ----------------------------------
+
+export interface Reminder {
+  /** The event occurrence. */
+  id: string
+  calendar_id: string
+  title: string
+  start: string
+  end: string
+  attendees: Attendee[]
+  join_url: string | null
+  /** A meeting saved for later from this event: the one that starts. */
+  draft_id: string | null
+}
+
+export interface ReminderList {
+  reminders: Reminder[]
+}
+
+export interface RecordResult {
+  meeting_id: string
+  join_url: string | null
+  /** The meeting exists but didn't start. */
+  error: string | null
+}
+
 export interface CalendarLink {
   event_id: string
   start: string
@@ -476,6 +502,8 @@ export interface UserSettings {
   find_topics: boolean
   calendar_enabled: boolean
   calendar_ids: string[]
+  start_reminders: boolean
+  reminder_lead_minutes: 0 | 1 | 2 | 5
   theme: ThemePreference
 }
 

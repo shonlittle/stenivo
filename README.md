@@ -65,6 +65,14 @@ the conversation. No bot joins your call.
   Read-only: Stenivo never changes your calendar; besides the title and people
   you save, it keeps only the event's times and video link, never the event
   notes, and nothing starts by itself.
+- **Reminds you to record**: with the calendar on, a minute before a meeting
+  with other people (or a video link) starts, Stenivo asks "Record this
+  meeting?" — a notification that doesn't show the title or names, the
+  window to the front in the desktop app, and a banner on every page with
+  *Record*, *Join and record* (also opens the video link) and *Not this one*.
+  It never records on its own, the consent reminder still comes first, and a
+  meeting you saved for later from that event is the one that starts. Turn it
+  off or change the lead time in Settings > Calendar.
 - **Stops a meeting you forgot to stop**: after goodbyes and a minute of
   quiet, or 10 minutes with nobody speaking, Stenivo asks "Has the meeting
   ended?" (in the desktop app the window comes to the front and a
@@ -232,8 +240,9 @@ key. Leave out `STENIVO_LLM_PROVIDER=fake` to get real AI notes from Claude
 Calendars**. In `Stenivo.app` the permission is Stenivo's; with `start.sh` or
 `dev.sh` it belongs to your terminal or IDE. If you said no, allow it in
 **System Settings ▸ Privacy & Security ▸ Calendars**, then press *Check
-again* in Settings. `STENIVO_CALENDAR=fake` shows two demo events instead
-(the demo and the end-to-end tests); `STENIVO_CALENDAR=off` hides the list.
+again* in Settings. `STENIVO_CALENDAR=fake` shows demo events instead, one
+of them starting a minute after launch so the start reminder shows (the demo
+and the end-to-end tests); `STENIVO_CALENDAR=off` hides the list.
 
 ### Microphone permission
 
@@ -271,6 +280,7 @@ development are documented in [.env.example](.env.example).
 | Stop when a meeting seems over | on: asks after goodbyes + 1 min of quiet or 10 min of silence, stops 2 min later if nobody answers (Settings > Meeting end) |
 | Find topics after each meeting | on: one small AI call per meeting, from its summary and notes (Settings > AI notes) |
 | Upcoming meetings from Calendar | off; turning it on asks macOS for calendar access once (Settings > Calendar) |
+| Remind me to record when a calendar meeting starts | on once the calendar is on, 1 minute before; asks, never records by itself (Settings > Calendar) |
 
 Past meetings are under **Meeting History**: search them, open one to read the
 summary, transcript and notes, match speaker labels to participants (or mark
