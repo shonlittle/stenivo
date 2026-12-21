@@ -1,6 +1,7 @@
 import { apiFetch } from './api'
 import type {
   CredentialStatus,
+  McpClientConfig,
   RetentionPreview,
   RetentionStatus,
   SettingsView,
@@ -12,6 +13,9 @@ export const getSettings = () => apiFetch<SettingsView>('/settings')
 /** Partial update; ``null`` resets a field to its default. */
 export const patchSettings = (patch: Partial<Record<keyof UserSettings, unknown>>) =>
   apiFetch<SettingsView>('/settings', { method: 'PATCH', body: JSON.stringify(patch) })
+
+/** M21: the Claude Desktop / Claude Code config for this install. */
+export const getMcpConfig = () => apiFetch<McpClientConfig>('/settings/mcp-config')
 
 export const getCredentials = () => apiFetch<CredentialStatus[]>('/settings/credentials')
 

@@ -82,6 +82,8 @@ export const SETTINGS = {
     calendar_ids: [] as string[],
     start_reminders: true,
     reminder_lead_minutes: 1,
+    mcp_enabled: false,
+    mcp_transcripts: false,
     theme: 'system',
   },
   locked: [] as string[],

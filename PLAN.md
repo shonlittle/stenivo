@@ -25,7 +25,9 @@ live check passed 2026-12-19). M19 (upcoming meetings from the Mac's Calendar, D
 approved 2026-12-19) is built; it waits for the user's check of the macOS permission prompt
 and their own calendars (PR #21 merged). M20 (start reminders from the calendar, D53–D56
 approved 2026-12-20) is built; it waits for the user's check of the notification and the
-window coming forward in Stenivo.app with a real calendar meeting.
+window coming forward in Stenivo.app with a real calendar meeting. PR #22 merged. M21 (an MCP server over
+the meeting store, D57–D60 approved 2026-12-21) is built; it waits for the user to
+connect Claude Desktop or Claude Code and ask about a real meeting.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -87,6 +89,10 @@ window coming forward in Stenivo.app with a real calendar meeting.
 | D54 | Which events get a reminder, and when (approved 2026-12-20) | Timed events from the chosen calendars (M19's rules: not all-day, declined or cancelled) that look like meetings: at least one other attendee or a video link, so focus blocks and reminders to yourself are skipped. The reminder comes 1 minute before the start (setting: at the start, 1, 2 or 5 minutes before). It is asked once per occurrence, and never while a recording is running or when a meeting already recorded that event. If a draft saved for later is linked to the event, the reminder offers to start that draft so its prep stays with it. The calendar is checked once a minute in the backend, only while the calendar and reminders are on | Every timed event, including solo blocks (more noise); only events with a video link (misses in-person meetings); several reminders per event (nagging) | M20 |
 | D55 | What the reminder does (approved 2026-12-20) | It asks and never records on its own: recording people needs the user's intent, and a calendar event isn't always held. As in M17, the backend does the asking so it works with the window hidden. A macOS notification says "A meeting on your calendar is starting. Open Stenivo to record it.", with no title or names, because notifications show on the lock screen and stay in Notification Center. In the desktop app the window comes to the front. An app-wide banner on any page shows the title and time, with three buttons: *Record* creates the meeting from the event and starts recording with the user's defaults for type, template and mode; *Join and record* also opens the video link; *Not this one* dismisses it. The banner goes away on its own 10 minutes after the start | Start recording automatically at the start time (records cancelled or skipped meetings, plus the consent problem); put the event title in the notification (handier, but shows on the lock screen and when sharing the screen); a banner on New meeting only (missed when another page is open) | M20 |
 | D56 | Settings, and what is remembered (approved 2026-12-20) | One setting, "Remind me to record when a calendar meeting starts", plus the lead time. It's on by default once the calendar is turned on, because turning on the calendar is already the opt-in, and it shows in Settings › Calendar. Reminders already asked or dismissed are kept in memory for the day by occurrence id, so a restart can ask again and nothing new is stored (no migration). Logs carry only the occurrence count and timings | Off by default (few would find it); store dismissals in SQLite (survives a restart, but needs a migration for little gain); a snooze button (more states, one more decision) | M20 |
+| D57 | Next milestone (approved 2026-12-21) | M21 = an MCP server over the meeting store (Phase 3), read-only. It has been the runner-up three times. Each meeting's summary, notes, decisions, action items and topics now live only in Stenivo; with MCP, Claude Desktop, Claude Code or any other MCP client can search and quote them ("what did we decide about pricing last month?", "draft the status update from this week's meetings"). No AI call of ours, no audio hardware, no migration; the user's check is adding it to their client once | Local LLM provider (Ollama/MLX: notes with no cloud, but slower, weaker structured output, a model download); per-app audio capture on the tap (Phase 1.5: only the call app's sound, but Swift work and the tap still lacks its 3-hour soak); M3b cloud STT (needs D6) | M21 |
+| D58 | How a client connects (approved 2026-12-21) | A `stenivo-mcp` command that the client launches itself and talks to over stdio, the usual way for a local MCP server. It opens the database read-only (SQLite `mode=ro` plus `query_only`), so it works whether or not Stenivo is running and can never change a meeting. It opens no network port: only a process the user already runs can launch it, and that process could read the database file anyway. Logs go to Stenivo's log file and stderr, never stdout (stdout carries the protocol) | Streamable HTTP inside the running app on loopback (only while Stenivo runs, and a new network surface needing a lasting token in the client's config); a proxy over the existing `/api` (its token changes on every launch, so the client config would break) | M21 |
+| D59 | What it offers (approved 2026-12-21) | Read-only tools over finished meetings only (drafts and live recordings are left out): `search_meetings` (words, date range, person, topic; FTS, newest first, with ids and a snippet), `get_meeting` (title, date, people, type, summary, notes, decisions, open questions, action items, topics), `list_action_items` (open or done, owner, due), `list_topics` and `get_topic` (its meetings and what was decided), and `get_transcript` (a page of timed lines with speakers) only when transcripts are allowed (D60). Every result says which meeting and time it came from so the client can cite it. Meeting text in results is labelled as quoted meeting content, not instructions. Deleted meetings and retention apply as everywhere else | Writes (mark an action item done, add a note; later, once reading has been used); MCP resources and prompts instead of tools (clients support tools best); also draft and live meetings (a live transcript is still changing) | M21 |
+| D60 | Consent and settings (approved 2026-12-21) | Off by default: reading meetings from another app is an opt-in, because what the client reads goes on to that client's AI provider. Settings gets a *Connections* section: "Let Claude and other MCP apps read my meetings" (off), "Include transcripts" (off: summaries and notes are usually enough and say less), and the config to paste into Claude Desktop or Claude Code with the exact command for this install, plus a Copy button. The server reads these settings on every call, so turning it off stops access at once and the tools then answer "Reading meetings is turned off in Stenivo Settings." Logs carry the tool name, result counts and timings only, never the query or any meeting text | On by default (meeting content leaving without a choice); a token per client (stdio is already limited to the user's own processes); marking single meetings private (later; needs a migration) | M21 |
 
 ## 2. Assumptions (low-risk, reversible — proceeding unless told otherwise)
 
@@ -1286,6 +1292,89 @@ as on New meeting); `EndNotifier` became `Notifier`. Not checked here
 notification appearing, the window coming forward, and *Join and record*
 opening the link in the default browser from the desktop window.
 
+### M21 — MCP server over the meeting store ◐ (built; manual check pending)
+Why: Stenivo now holds months of summaries, decisions, action items and
+topics, but they can only be read inside Stenivo. People already ask
+Claude Desktop and Claude Code to write status updates, plans and emails;
+with an MCP server those apps can search past meetings and quote them,
+with links back to the meeting and the moment. It needs no AI call of ours
+and no new audio work.
+How it fits: a new `stenivo.mcp` package with a `stenivo-mcp` entry point
+(D58), built on the official MCP Python SDK over stdio. It reuses the
+storage layer's read paths (FTS search from M12, meetings, notes, action
+items from M14, topics from M18) on a read-only database connection, and
+the same `Settings` to find the data folder. Results are Pydantic models
+returned as structured content plus a short text form. A pure
+`domain.mcp_access` decides what a call may see from the user's settings
+(D60). Nothing in `app.py` changes except the Settings API and page.
+Tasks:
+1. Access rule (D60), pure: from the settings, whether reading is on and
+   whether transcripts are included; the fixed "turned off" answer.
+2. Read-only connection (D58): open SQLite with `mode=ro` and
+   `PRAGMA query_only=ON`; a missing database answers "Stenivo has no
+   meetings yet." A test proves a write fails.
+3. Tools (D59): `search_meetings`, `get_meeting`, `list_action_items`,
+   `list_topics`, `get_topic`, `get_transcript` (paged, with transcripts
+   on). Finished meetings only. Inputs validated (limits, dates, ids); every
+   result carries the meeting id, title, date and, for lines, the time.
+   Meeting text sits in labelled fields, and tool descriptions say it is
+   quoted meeting content.
+4. Server: `stenivo-mcp` registers the tools, checks the access rule on
+   every call, logs tool name, counts and ms to Stenivo's log and stderr
+   (never stdout), and exits cleanly when the client closes.
+5. Settings (D60): `mcp_enabled` (off) and `mcp_transcripts` (off), plus
+   `GET /api/settings/mcp-config` returning the client config with this
+   install's absolute command path (no secrets in it).
+6. UI: Settings › Connections with the two switches (transcripts greyed
+   out while off), the config snippet for Claude Desktop and the `claude mcp
+   add` line for Claude Code, each with Copy, and a line saying that what a
+   connected app reads goes to that app's AI provider.
+7. Docs: README (connecting Claude Desktop and Claude Code, what is shared,
+   turning it off), ARCHITECTURE (package, read-only connection, tools,
+   security), CLAUDE.md commands (`uv run stenivo-mcp`).
+Acceptance: with the setting off, every tool answers that reading is
+turned off. With it on, Claude Desktop or Claude Code, configured from the
+Settings snippet, can find a past meeting by words, person or topic, read
+its summary, decisions and action items, and cite the meeting; transcripts
+are only readable with "Include transcripts" on. Drafts and live meetings
+never appear. Nothing the server does can change the database. Logs hold
+no queries or meeting text.
+Tests: the access rule; the read-only connection (writes refused, missing
+database); each tool through the SDK's in-memory client on a seeded
+database (search filters, finished-only, paging, transcripts gated, ids
+validated, deleted meetings gone); turning the setting off between calls;
+no content in logs (a query and a title that must not appear); one test
+that launches `stenivo-mcp` over real stdio and lists its tools; the
+Settings API and the Connections panel. No live test: no AI call of ours.
+Manual (needs the user): add it to Claude Desktop or Claude Code from the
+snippet and ask about a real meeting.
+Not in M21: writing anything (action items, notes), an HTTP transport,
+MCP resources or prompts, calendar or upcoming meetings (EventKit lives in
+the app's process), marking single meetings private.
+Built 2026-12-21. Differences from the tasks above:
+- The SDK installed is `mcp` 2.x, where FastMCP is now `MCPServer`.
+- The SDK's own logging setup is turned off and its `mcp` loggers are held
+  at WARNING like the other content-bearing loggers.
+- `get_meeting` also returns discussion points, risks, follow-ups and the
+  user's own notes. Each note lists the transcript line ids it came from,
+  only when transcripts are shared.
+- Every meeting carries a `stenivo_url` (it works while the app runs).
+- A missing database ("Stenivo has no meetings yet") and an older or newer
+  schema ("Open Stenivo once") are told to the client and tried again on
+  the next call. The access rule lives in `domain.mcp_access`.
+- The read-only database is `storage.db.ReadOnlyDatabase`. The tools reuse
+  the repositories: `MeetingRepository.list` gained `statuses` and `person`
+  (participant name or email), and `ActionItemRepository.list` gained
+  `statuses`.
+- The Settings snippet passes `STENIVO_DATA_DIR` / `STENIVO_PORT` when this
+  install changed them. Its command is the `stenivo-mcp` script next to the
+  app's Python, else `python -m stenivo.mcp.server`.
+- The tests open the SDK's in-process client inside each test, because anyio
+  can't share one across pytest fixture tasks.
+
+Not checked here (needs the user): adding it to Claude Desktop or Claude Code
+from the Settings snippet and asking about a real meeting.
+
 ## 4. Phase 1.5 (after Phase 1 sign-off)
 - Swift Core Audio process-tap helper (`native/`), `TapHelperSource`, removes BlackHole requirement — planned as M10 above.
 - Cloud STT provider if not done in M3b.
@@ -1298,7 +1387,7 @@ opening the link in the default browser from the desktop window.
 
 ## 6. Phase 3 (designed for, not built)
 Calendar (Google/Outlook) metadata import, Drive/Notion/Slack/Teams export,
-MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile companion.
+MCP server over the meeting store (M21 above), local LLM (Ollama/MLX) provider, mobile companion.
 
 ## 7. Testing strategy summary
 - Unit tests by default; no network; fakes for audio, STT, LLM.
@@ -1359,3 +1448,6 @@ MCP server over the meeting store, local LLM (Ollama/MLX) provider, mobile compa
 | 2026-12-20 | PR #21 merged (M19). M20 (start reminders from the calendar) planned; D53–D56 open. |
 | 2026-12-20 | D53–D56 approved with the recommended options. |
 | 2026-12-20 | M20 built: `domain.reminders` (events with another attendee or a video link, from the lead time to 10 min after the start, nothing while recording or for a recorded event, a saved draft offered), `ReminderService` (checks on the minute and when settings or access change, memory-only asked/dismissed, notification without content, record through `MeetingCreate` + `SessionController`), `Notifier.meeting_starting`, `/api/reminders` routes, settings `start_reminders`/`reminder_lead_minutes`, the app-wide banner with consent, Settings > Calendar controls, a demo event starting after launch, docs. Checks: 788 pytest, 149 Vitest, Playwright 10 + 2. Manual (user): notification, window forward and *Join and record* in Stenivo.app with a real calendar meeting. |
+| 2026-12-21 | PR #22 merged (M20). M21 (MCP server over the meeting store, read-only) planned; D57–D60 open. |
+| 2026-12-21 | D57–D60 approved with the recommended options. |
+| 2026-12-21 | M21 built: `stenivo-mcp` (MCP SDK 2.x over stdio) with six read-only tools over finished meetings (`search_meetings`, `get_meeting`, `get_transcript`, `list_action_items`, `list_topics`, `get_topic`), a read-only SQLite connection (`mode=ro` + `query_only`, schema check), settings `mcp_enabled`/`mcp_transcripts` (off) checked on every call, meeting text labelled as quoted content, counts-only logs, `GET /api/settings/mcp-config`, Settings > Connections with the Claude Desktop and Claude Code setup, docs. Checks: 833 pytest, 155 Vitest, Playwright 10 + 2. Manual (user): connect Claude Desktop or Claude Code and ask about a real meeting. |

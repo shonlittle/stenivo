@@ -12,6 +12,7 @@ dependencies = [
     "fastapi>=0.165.1",
     "faster-whisper>=1.2.1",
     "keyring>=25.7.0",
+    "mcp>=1",
     "numpy>=2.5.5",
     "platformdirs>=4.14.9",
     "pydantic>=2.14.4",
@@ -34,6 +35,7 @@ stenivo-transcribe-check = "stenivo.tools.transcribe_check:main"
 stenivo-soak = "stenivo.tools.soak:main"
 stenivo-app = "stenivo.desktop:run"
 stenivo-speakers-check = "stenivo.tools.speakers_check:main"
+stenivo-mcp = "stenivo.mcp.server:main"
 
 [build-system]
 requires = ["hatchling"]

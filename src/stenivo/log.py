@@ -115,6 +115,7 @@ CONTENT_BEARING_LOGGERS = (
     "httpx",
     "httpx2",
     "httpcore",
+    "mcp",  # the MCP SDK can log tool arguments (M21)
 )
 
 

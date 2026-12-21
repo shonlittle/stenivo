@@ -7,7 +7,7 @@ repository's edit path, which locks it against AI changes).
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 
 from sqlalchemy import ColumnElement, Select, func, literal, or_, select
@@ -40,9 +40,14 @@ class ActionItemRepository:
     def __init__(self, db: Database) -> None:
         self._db = db
 
-    async def list(self, query: ActionItemQuery) -> ActionItemPage:
+    async def list(
+        self, query: ActionItemQuery, *, statuses: Collection[MeetingStatus] | None = None
+    ) -> ActionItemPage:
+        """``statuses`` keeps items from meetings in these statuses only (M21)."""
         today = query.today or date.today()
         stmt = _filtered(_base(), query)
+        if statuses is not None:
+            stmt = stmt.where(m.Meeting.status.in_([s.value for s in statuses]))
         async with self._db.session() as session:
             rows = [
                 (note, meeting) for note, meeting in await session.execute(stmt.limit(MAX_ROWS))

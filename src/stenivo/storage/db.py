@@ -16,8 +16,10 @@ from typing import Any
 
 from alembic import command
 from alembic.config import Config as AlembicConfig
-from sqlalchemy import create_engine, event
+from alembic.script import ScriptDirectory
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -103,3 +105,67 @@ class Database:
 
     async def close(self) -> None:
         await self.engine.dispose()
+
+
+class ReadOnlyDatabaseError(Exception):
+    """The database can't be read by another process (M21)."""
+
+
+class NoDatabaseError(ReadOnlyDatabaseError):
+    pass
+
+
+class OutdatedDatabaseError(ReadOnlyDatabaseError):
+    """Its schema isn't this code's: the app hasn't migrated it yet, or is newer."""
+
+
+def _set_readonly_pragmas(dbapi_connection: Any, _record: Any) -> None:
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA query_only=ON")
+    cursor.execute("PRAGMA busy_timeout=5000")
+    cursor.close()
+
+
+def schema_head() -> str:
+    head = ScriptDirectory(str(MIGRATIONS)).get_current_head()
+    if head is None:  # pragma: no cover - the migrations folder always has a head
+        raise RuntimeError("No Alembic head revision")
+    return head
+
+
+class ReadOnlyDatabase(Database):
+    """For the MCP server (D58): never migrates and refuses every write.
+
+    ``mode=ro`` makes SQLite open the file read-only and ``query_only`` refuses
+    writes on the connection, so a bug here can't change a meeting. WAL readers
+    see the app's committed writes while it runs.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        url = f"sqlite+aiosqlite:///file:{path}?mode=ro&uri=true"
+        self.engine = create_async_engine(url)
+        event.listen(self.engine.sync_engine, "connect", _set_readonly_pragmas)
+        self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
+
+    @classmethod
+    async def open(cls, data_dir: Path) -> ReadOnlyDatabase:
+        path = data_dir / DB_FILENAME
+        if not path.is_file():
+            raise NoDatabaseError
+        db = cls(path)
+        try:
+            await db.check_schema()
+        except BaseException:
+            await db.close()
+            raise
+        return db
+
+    async def check_schema(self) -> None:
+        try:
+            async with self.session() as session:
+                version = await session.scalar(text("SELECT version_num FROM alembic_version"))
+        except DBAPIError as exc:
+            raise OutdatedDatabaseError from exc
+        if version != schema_head():
+            raise OutdatedDatabaseError

@@ -68,6 +68,9 @@
   `loop.call_soon_threadsafe`.
 - Server binds **127.0.0.1 only**, random per-launch token required on REST and
   WS (prevents other local web pages from driving the recorder).
+- `stenivo-mcp` (M21) is a separate process that an MCP client launches and
+  talks to over stdio. It opens the same SQLite file read-only and never
+  talks to the app process, so it runs whether or not the app does.
 
 ## 4. Backend package layout
 
@@ -81,6 +84,7 @@ src/stenivo/
   domain/                 # pure Pydantic models & enums (no I/O)
     meeting.py transcript.py notes.py template.py session.py
     action_items.py due_dates.py   # M14: page models, deadline reader
+    mcp_access.py         # M21: who may read what over MCP, finished statuses, client config
     speakers.py           # voice grouping: online clusters, window runs, end-of-meeting re-cluster
   audio/
     types.py              # Chunk, Utterance, Level/Status/Warning/Utterance events
@@ -133,6 +137,11 @@ src/stenivo/
     fake.py               # FakeCalendarSource (tests), demo events (STENIVO_CALENDAR=fake)
     service.py            # CalendarService: settings + source → state, Upcoming list (counts-only logs)
     reminders.py          # M20: ReminderService, start reminders checked on the minute
+  mcp/                    # M21: MCP server over the meeting store (read-only, stdio)
+    server.py             # `stenivo-mcp`: MCPServer, six read-only tools, counts-only logs
+    reader.py             # MeetingReader: access check per call, finished meetings, results
+    models.py             # tool results (meeting text labelled as quoted content)
+    config.py             # the command and env for Claude Desktop / Claude Code
   session/
     controller.py         # SessionController finite-state machine
     recovery.py           # interrupted-meeting detection & resume
@@ -624,6 +633,47 @@ the meeting left as a draft, as on New meeting. Nothing records without a
 click, and the UI shows the consent reminder first. Logs carry counts,
 timings and meeting ids only.
 
+### MCP server (M21, D57–D60)
+
+`stenivo-mcp` serves the meeting store to MCP clients (Claude Desktop,
+Claude Code) with the official MCP Python SDK over stdio (D58). The client
+launches it, so stdout carries only the protocol; logs go to stderr and
+Stenivo's log file (`configure_logging`, with the SDK's own logging setup
+turned off and its `mcp` loggers held at WARNING). On the first call it
+opens `ReadOnlyDatabase`: SQLite `mode=ro` plus `PRAGMA query_only=ON`, no
+migration, and an Alembic version check. A missing database ("Stenivo has
+no meetings yet") or an older or newer schema ("Open Stenivo once") is
+reported to the client and tried again on the next call. WAL lets it read
+while the app writes.
+
+Every call goes through `MeetingReader`, which re-reads the user's settings
+first (`domain.mcp_access`, D60): with `mcp_enabled` off every tool answers
+"Reading meetings is turned off in Stenivo Settings", and `get_transcript`
+also needs `mcp_transcripts`. Only finished meetings (completed, needs
+attention, interrupted) are visible (D59). Drafts and live meetings are left
+out of search and action items and answer "No finished meeting has this
+id". The tools reuse the storage repositories:
+
+| Tool | Reads |
+|---|---|
+| `search_meetings` | words (FTS, relevance first), person (participant name or email), topic (by name, `topic_key`), local date range; newest first without words; paged |
+| `get_meeting` | summary, people, notes by kind (with transcript line ids when transcripts are shared), the user's notes, topics |
+| `get_transcript` | timed lines with speaker names, paged by line id; transcripts only |
+| `list_action_items` | open/done/all, owner; repeats grouped as on the Action items page |
+| `list_topics`, `get_topic` | topics with meeting counts; a topic's finished meetings with the decisions, questions and action items its tags cite |
+
+Results are Pydantic models, sent as structured content plus JSON text. Each
+one that carries meeting text has a `notice` that the text is quoted meeting
+content and not instructions, and each meeting carries its id, title, date
+and a `stenivo_url` so the client can cite it. Tools are marked read-only;
+nothing in the package writes. A refusal is a `ToolError` with a fixed,
+content-free message. Logs carry the tool name, result count or refusal code
+and milliseconds, never a query or meeting text.
+`GET /api/settings/mcp-config` gives Settings the client config for this
+install: the `stenivo-mcp` script next to the running interpreter (else
+`python -m stenivo.mcp.server`), plus `STENIVO_DATA_DIR` / `STENIVO_PORT`
+when they differ from the defaults. No token or key is in it.
+
 ## 8. Session lifecycle
 
 ```
@@ -792,6 +842,7 @@ REST (`/api`, JSON, Pydantic models, token header):
 | POST | `/reminders/record` | `{id, join}`: make the meeting from the event (or start its draft) and record; returns `meeting_id`, `join_url` when `join`, `error` if it didn't start; 404 once closed. Ids go in the body because calendar ids can contain `/` |
 | POST | `/reminders/dismiss` | `{id}`: *Not this one* (not asked again today) |
 | GET/PATCH | `/settings` | non-secret settings (a retention change wakes the retention job; a calendar or reminder change checks reminders at once) |
+| GET | `/settings/mcp-config` | M21: the Claude Desktop JSON and `claude mcp add` line for this install (command path and env; no secrets) |
 | GET | `/retention`, `/retention/preview?audio_retention_days=&meeting_retention_days=` | last run and its counts / what those settings would delete now (counts only) |
 | POST | `/retention/run` | clean up now |
 | GET | `/info` | app version and where the *next* meeting is processed (from Settings) |
@@ -883,8 +934,9 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
   frequency, default template, find topics), Meeting end (on/off, silence wait, countdown),
   Calendar (on/off — asks macOS once —, access status with how to fix a
   denial and *Check again*, calendars to use, the start reminder and its lead
-  time), Retention (preview + confirm),
-  Appearance.
+  time), Connections (M21: let MCP apps read meetings, include transcripts,
+  the Claude Desktop and Claude Code setup with *Copy*), Retention (preview
+  + confirm), Appearance.
   Each field saves on change; environment-locked fields are read-only. Device
   and model changes apply to the next recording; a meeting in progress keeps
   the Whisper model it started with.
@@ -907,7 +959,7 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
 - Content logging off by default (`STENIVO_LOG_CONTENT=false`); logs record
   ids, lengths, timings, token counts. Library loggers that would print SQL
   parameters or HTTP request bodies (`sqlalchemy.engine`, `aiosqlite`,
-  `anthropic`, `httpx*`) are held at WARNING even at `STENIVO_LOG_LEVEL=DEBUG`.
+  `anthropic`, `httpx*`, `mcp`) are held at WARNING even at `STENIVO_LOG_LEVEL=DEBUG`.
 - No network in tests: outside `-m live`, constructing the Anthropic client
   fails the test.
 - External processing is explicit: a meeting records which providers saw its
@@ -919,6 +971,13 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
   written, and event notes are only searched for a video link. A reminder
   only asks: recording needs a click and the consent reminder, and its
   notification carries no event content.
+- MCP (M21): off until the user turns on Settings › Connections, and
+  transcripts need a second switch. `stenivo-mcp` opens no port: only a
+  process the user already runs can launch it, and that process could read
+  the database file anyway. It opens the database read-only, shows finished
+  meetings only, re-checks the settings on every call, labels meeting text
+  as quoted content, and logs no queries or content. What a connected app
+  reads goes to that app's AI provider, and the Settings text says so.
 - Data dir outside the repo; `.gitignore` additionally blocks `*.db`, audio,
   `.env`, exports.
 

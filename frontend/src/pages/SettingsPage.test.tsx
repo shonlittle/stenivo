@@ -303,4 +303,13 @@ describe('SettingsPage', () => {
       await waitFor(() => expect(patches(calls).at(-1)).toEqual({ start_reminders: false }))
     })
   })
+
+  it('has a Connections section that is off by default (M21)', async () => {
+    mockApi(routes())
+    renderPage()
+    expect(await screen.findByRole('heading', { name: 'Connections' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('checkbox', { name: /Let Claude and other MCP apps read my meetings/ }),
+    ).not.toBeChecked()
+  })
 })
