@@ -1,6 +1,16 @@
 import { readFile } from 'node:fs/promises'
 
-import { expect, test } from '@playwright/test'
+import { type Page, expect, test } from '@playwright/test'
+
+// A transcript line that has been saved, not a live (interim) one: stopping on
+// an interim can leave nothing saved when the utterance is too short to keep.
+function savedLine(page: Page) {
+  return page
+    .getByLabel('Transcript')
+    .locator('li[data-segment-id]')
+    .filter({ hasText: 'Others' })
+    .first()
+}
 
 test('record, pause, resume and stop a meeting; transcript survives a reload', async ({ page }) => {
   await page.goto('/meetings/new')
@@ -268,11 +278,7 @@ test('a finished meeting gets a follow-up draft to copy or open in Mail', async 
   await dialog.getByLabel(/participants know/i).check()
   await dialog.getByRole('button', { name: 'Start recording' }).click()
   await expect(page).toHaveURL(/\/meetings\/[\w-]+\/live$/)
-  await expect(
-    page.getByLabel('Transcript').getByText('Others', { exact: true }).first(),
-  ).toBeVisible({
-    timeout: 15_000,
-  })
+  await expect(savedLine(page)).toBeVisible({ timeout: 15_000 })
   await page.getByRole('button', { name: 'Stop' }).click()
   await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 })
   await page.getByRole('tab', { name: 'AI notes' }).click()
@@ -312,9 +318,7 @@ test('a meeting saved for later gets a prep brief from the last one, then starts
   await dialog.getByLabel(/participants know/i).check()
   await dialog.getByRole('button', { name: 'Start recording' }).click()
   await expect(page).toHaveURL(/\/meetings\/[\w-]+\/live$/)
-  await expect(
-    page.getByLabel('Transcript').getByText('Others', { exact: true }).first(),
-  ).toBeVisible({ timeout: 15_000 })
+  await expect(savedLine(page)).toBeVisible({ timeout: 15_000 })
   await page.getByRole('button', { name: 'Stop' }).click()
   await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 })
   await page.getByRole('tab', { name: 'AI notes' }).click()
@@ -369,9 +373,7 @@ test('two finished meetings on the same subject share a topic', async ({ page })
     await dialog.getByLabel(/participants know/i).check()
     await dialog.getByRole('button', { name: 'Start recording' }).click()
     await expect(page).toHaveURL(/\/meetings\/[\w-]+\/live$/)
-    await expect(
-      page.getByLabel('Transcript').getByText('Others', { exact: true }).first(),
-    ).toBeVisible({ timeout: 15_000 })
+    await expect(savedLine(page)).toBeVisible({ timeout: 15_000 })
     await page.getByRole('button', { name: 'Stop' }).click()
     await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 })
     const chips = page.getByRole('group', { name: 'Topics' })
