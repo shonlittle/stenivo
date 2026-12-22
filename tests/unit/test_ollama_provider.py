@@ -21,6 +21,7 @@ from stenivo.llm.ollama_provider import (
     OllamaProvider,
     context_tokens,
     map_status,
+    strict_schema,
 )
 from stenivo.notes.schemas import NotesDelta
 
@@ -82,7 +83,8 @@ async def test_sends_schema_messages_and_options() -> None:
     body = server.body()
     assert body["model"] == "qwen3:8b"
     assert body["stream"] is False
-    assert body["format"] == NotesDelta.model_json_schema()
+    assert body["think"] is False
+    assert body["format"] == strict_schema(NotesDelta)
     assert body["messages"] == [
         {"role": "system", "content": "SYSTEM"},
         {"role": "user", "content": "TRANSCRIPT\n\nUSER"},
@@ -212,3 +214,14 @@ async def test_listing_when_not_running() -> None:
 def test_is_local() -> None:
     assert OllamaProvider.is_local is True
     assert OllamaProvider.name == "ollama"
+
+
+def test_strict_schema_requires_every_property() -> None:
+    schema = strict_schema(NotesDelta)
+    assert schema["required"] == ["rolling_summary", "add", "update", "resolve"]
+    new_item = schema["$defs"]["NewItem"]
+    assert set(new_item["required"]) == set(new_item["properties"])
+    # Still nullable: an owner that wasn't said is written as null, not invented.
+    assert {"type": "null"} in new_item["properties"]["owner"]["anyOf"]
+    # The model's own schema, which Claude gets, is unchanged.
+    assert NotesDelta.model_json_schema()["required"] == ["rolling_summary"]

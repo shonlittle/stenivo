@@ -8,7 +8,8 @@ The model's output is untrusted. This module enforces, deterministically:
   it ("no invented facts"); otherwise it becomes null. This guard is lexical:
   it guarantees the name or date was *said* in the evidence, while the prompt
   asks the model to use it only when it is the owner or deadline;
-- text is trimmed and length-limited.
+- text is trimmed and length-limited, and loses any [seg:N] tag the model copied
+  into it (citations belong in ``evidence``).
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ MAX_TEXT = 500
 MAX_FIELD = 120
 _REF = re.compile(r"^n(\d{1,12})$")
 _SPACE = re.compile(r"\s+")
+_SEG_TAG = re.compile(r"\s*\[seg:\d+[^\]]*\]")
 # "I'll", "I will", "I can", "I'm going to", "let me" - a speaker taking a task.
 _FIRST_PERSON_COMMITMENT = re.compile(
     r"\b(i['\u2019]ll|i will|i can|i['\u2019]m going to|i am going to|let me)\b", re.IGNORECASE
@@ -69,7 +71,7 @@ class CleanDelta:
 def _clean(value: str | None, limit: int) -> str | None:
     if value is None:
         return None
-    value = _SPACE.sub(" ", value).strip()
+    value = _SPACE.sub(" ", _SEG_TAG.sub("", value)).strip()
     return value[:limit] if value else None
 
 

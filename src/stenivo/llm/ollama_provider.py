@@ -16,6 +16,7 @@ import json
 import math
 import time
 from dataclasses import dataclass
+from typing import Any
 
 import httpx2
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -90,6 +91,20 @@ def context_tokens(*texts: str, max_tokens: int) -> int:
     return max(MIN_NUM_CTX, min(MAX_NUM_CTX, rounded))
 
 
+def strict_schema(output_type: type[BaseModel]) -> dict[str, Any]:
+    """The model's JSON schema with every property required.
+
+    Fields with a default are optional in Pydantic's schema, and a small model
+    takes that as leave to skip them: it answers with a summary and no notes.
+    Required, it must write each list (possibly empty) and each null.
+    """
+    schema = output_type.model_json_schema()
+    for part in (schema, *schema.get("$defs", {}).values()):
+        if "properties" in part:
+            part["required"] = list(part["properties"])
+    return schema
+
+
 class OllamaProvider:
     name = "ollama"
     is_local = True
@@ -145,7 +160,7 @@ class OllamaProvider:
     ) -> LLMResult[T]:
         if not model:
             raise NotConfiguredError(NO_MODEL)
-        schema = output_type.model_json_schema()
+        schema = strict_schema(output_type)
         # Repeated data first, then the question, as with Claude; one user turn.
         content = f"{context}\n\n{user}" if context else user
         body: dict[str, object] = {
@@ -155,6 +170,9 @@ class OllamaProvider:
                 {"role": "user", "content": content},
             ],
             "stream": False,
+            # Thinking counts against num_predict: left on, a model can spend the
+            # whole budget on it and never answer.
+            "think": False,
             "format": schema,
             "options": {
                 "num_ctx": context_tokens(

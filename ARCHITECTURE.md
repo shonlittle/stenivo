@@ -690,7 +690,9 @@ when Ollama is chosen; one model serves both if only one is set).
   and nothing stays open when the loop ends.
 - **Request**: `POST /api/chat` with `stream: false`, the system prompt and one
   user turn (cached context first, then the question, in the same delimited
-  blocks as for Claude), `format` = the output model's JSON schema,
+  blocks as for Claude), `format` = the output model's JSON schema with every
+  property required (small models skip optional lists), `think: false` (thinking
+  counts against the output limit and can use all of it),
   `temperature: 0`, `num_predict` = `max_tokens`, and `num_ctx` sized from the
   prompt plus the answer (8k to 128k, in 4k steps) so a long transcript isn't
   silently truncated (D64).
