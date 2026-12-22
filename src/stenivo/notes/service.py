@@ -222,7 +222,7 @@ class NotesService:
 
             user_settings = (await self._settings.get()).values
             provider = self._provider_factory(user_settings)
-            model = user_settings.incremental_model
+            model = user_settings.live_model()
             items = await self._repo.items(meeting_id)
             context = await self._repo.context(meeting_id)
             template = await self._templates.for_meeting(meeting_id)

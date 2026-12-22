@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+import httpx2
+
 from stenivo.audio.backend import AudioBackend, SoundDeviceBackend
 from stenivo.calendar.base import CalendarSource
 from stenivo.calendar.eventkit import EventKitCalendarSource
@@ -18,6 +20,7 @@ from stenivo.domain.user_settings import UserSettings
 from stenivo.llm.anthropic_provider import AnthropicProvider
 from stenivo.llm.base import LLMProvider
 from stenivo.llm.fake import DemoLLMProvider
+from stenivo.llm.ollama_provider import OllamaProvider
 from stenivo.notes.finalize import Finalizer
 from stenivo.notes.followup import FollowupService
 from stenivo.notes.prep import PrepService
@@ -62,6 +65,8 @@ class Overrides:
     keep_awake: KeepAwake | None = None
     notifier: Notifier | None = None
     calendar_source: CalendarSource | None = None
+    # Answers in place of a running Ollama (tests); production talks to loopback.
+    ollama_transport: httpx2.AsyncBaseTransport | None = None
 
 
 @dataclass(frozen=True)
@@ -92,6 +97,7 @@ class Services:
     reminders: ReminderService
     sessions: SessionController
     notifier: Notifier
+    local_llm: Callable[[str], OllamaProvider]  # Ollama at a (loopback) address
     recovered: tuple[str, ...]  # meetings found interrupted at startup
 
     @classmethod
@@ -129,8 +135,16 @@ class Services:
         anthropic = AnthropicProvider(lambda: credentials.api_key("anthropic"))
         demo = DemoLLMProvider()
 
+        def local_llm(url: str) -> OllamaProvider:
+            return OllamaProvider(url, transport=o.ollama_transport)
+
         def llm_for(user: UserSettings) -> LLMProvider:
-            return demo if user.llm_provider == "fake" else anthropic
+            # No fallback between providers (D63): a local choice never reaches the cloud.
+            if user.llm_provider == "fake":
+                return demo
+            if user.llm_provider == "ollama":
+                return local_llm(user.ollama_url)
+            return anthropic
 
         notes_repo = NotesRepository(db)
         ledger = LlmCallRepository(db)
@@ -246,6 +260,7 @@ class Services:
             reminders=reminders,
             sessions=sessions,
             notifier=notifier,
+            local_llm=local_llm,
             recovered=tuple(recovered),
         )
 

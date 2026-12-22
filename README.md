@@ -93,6 +93,11 @@ the conversation. No bot joins your call.
   and read their summaries, notes, action items and topics (and transcripts,
   if you allow them), citing each meeting by title and date. Read-only, off
   until you turn it on, and it works whether or not Stenivo is open.
+- **Keep the AI on your Mac**: choose *On this Mac (Ollama)* under Settings >
+  AI notes and every summary, note, answer, draft, brief and topic is written
+  by a local model through [Ollama](https://ollama.com). With local
+  transcription, nothing about the meeting leaves the Mac. Slower and less
+  accurate than Claude; it never falls back to the cloud.
 - Post-meeting summary, consolidation and deduplication.
 - Searchable meeting history; export to Markdown, plain text, JSON, or clipboard.
 - Light and dark themes.
@@ -106,6 +111,11 @@ the conversation. No bot joins your call.
   **External** in the UI and recorded on each meeting.
 - API keys live in the macOS Keychain, never in files or logs.
 - Conversation content is not written to logs.
+- With **On this Mac (Ollama)** chosen for AI notes, notes, summaries, chat,
+  drafts, briefs and topics are written by Ollama on this Mac. Stenivo only
+  talks to an Ollama address on this Mac (127.0.0.1 or localhost), and if
+  Ollama isn't running the feature waits: nothing is sent to Anthropic
+  instead. The Anthropic items below apply only when Claude is chosen.
 - Questions you **Ask** about a meeting are sent to Anthropic together with
   that meeting's transcript and notes. The questions and answers are kept with
   the meeting until you clear the chat or delete the meeting; they are not
@@ -132,7 +142,8 @@ Recording laws differ by jurisdiction. Tell participants when you record.
 - For call audio: macOS 14.4+ with Xcode or the Command Line Tools (Swift
   builds the small capture helper), **or** [BlackHole 2ch](https://existential.audio/blackhole/)
   (`brew install blackhole-2ch`) on older macOS
-- An Anthropic API key for AI notes (transcription works offline)
+- For AI notes, an Anthropic API key, **or** [Ollama](https://ollama.com) with
+  a model you pulled, to keep notes on the Mac (transcription works offline)
 
 ## Installation
 
@@ -180,6 +191,20 @@ the meeting is kept and can be resumed or finished.
 Enter your Anthropic API key under **Settings ▸ AI notes**. It is stored in
 the macOS Keychain and never shown again. `ANTHROPIC_API_KEY` in a local
 `.env` (see `.env.example`) also works and takes precedence.
+
+### Local AI notes with Ollama
+
+1. Install [Ollama](https://ollama.com) and start it.
+2. Pull a model in a terminal, for example `ollama pull <model>`. Stenivo
+   doesn't download or choose models; bigger models write better notes but
+   need more memory and time.
+3. In **Settings ▸ AI notes**, choose **On this Mac (Ollama)**, check that it
+   says Ollama is running, and pick the model for live notes and (optionally)
+   another for the summary, chat and drafts.
+
+Stenivo talks to Ollama at `http://127.0.0.1:11434` by default; another
+address must also be on this Mac. Each meeting records which provider wrote
+its notes. To go back, choose **Anthropic Claude** again.
 
 ### System audio (call audio)
 
@@ -298,6 +323,7 @@ development are documented in [.env.example](.env.example).
 |---|---|
 | Transcription | Local Whisper (`small`) |
 | AI notes model | `claude-opus-5-5` (configurable) |
+| AI notes on this Mac | off; choose *On this Mac (Ollama)* and a model you pulled (Settings > AI notes) |
 | Notes refresh | every 90 s with ≥ 150 new words |
 | Raw audio | not kept (when kept: deleted after 7 days) |
 | Meeting retention | keep forever |

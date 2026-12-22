@@ -27,7 +27,9 @@ and their own calendars (PR #21 merged). M20 (start reminders from the calendar,
 approved 2026-12-20) is built; it waits for the user's check of the notification and the
 window coming forward in Stenivo.app with a real calendar meeting. PR #22 merged. M21 (an MCP server over
 the meeting store, D57–D60 approved 2026-12-21) is built; it waits for the user to
-connect Claude Desktop or Claude Code and ask about a real meeting.
+connect Claude Desktop or Claude Code and ask about a real meeting (PR #23 merged).
+M22 (a local LLM provider through Ollama, D61–D64 approved 2026-12-21) is built; it waits for
+the user to install Ollama, pull a model and record a meeting with it.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -93,6 +95,10 @@ connect Claude Desktop or Claude Code and ask about a real meeting.
 | D58 | How a client connects (approved 2026-12-21) | A `stenivo-mcp` command that the client launches itself and talks to over stdio, the usual way for a local MCP server. It opens the database read-only (SQLite `mode=ro` plus `query_only`), so it works whether or not Stenivo is running and can never change a meeting. It opens no network port: only a process the user already runs can launch it, and that process could read the database file anyway. Logs go to Stenivo's log file and stderr, never stdout (stdout carries the protocol) | Streamable HTTP inside the running app on loopback (only while Stenivo runs, and a new network surface needing a lasting token in the client's config); a proxy over the existing `/api` (its token changes on every launch, so the client config would break) | M21 |
 | D59 | What it offers (approved 2026-12-21) | Read-only tools over finished meetings only (drafts and live recordings are left out): `search_meetings` (words, date range, person, topic; FTS, newest first, with ids and a snippet), `get_meeting` (title, date, people, type, summary, notes, decisions, open questions, action items, topics), `list_action_items` (open or done, owner, due), `list_topics` and `get_topic` (its meetings and what was decided), and `get_transcript` (a page of timed lines with speakers) only when transcripts are allowed (D60). Every result says which meeting and time it came from so the client can cite it. Meeting text in results is labelled as quoted meeting content, not instructions. Deleted meetings and retention apply as everywhere else | Writes (mark an action item done, add a note; later, once reading has been used); MCP resources and prompts instead of tools (clients support tools best); also draft and live meetings (a live transcript is still changing) | M21 |
 | D60 | Consent and settings (approved 2026-12-21) | Off by default: reading meetings from another app is an opt-in, because what the client reads goes on to that client's AI provider. Settings gets a *Connections* section: "Let Claude and other MCP apps read my meetings" (off), "Include transcripts" (off: summaries and notes are usually enough and say less), and the config to paste into Claude Desktop or Claude Code with the exact command for this install, plus a Copy button. The server reads these settings on every call, so turning it off stops access at once and the tools then answer "Reading meetings is turned off in Stenivo Settings." Logs carry the tool name, result counts and timings only, never the query or any meeting text | On by default (meeting content leaving without a choice); a token per client (stdio is already limited to the user's own processes); marking single meetings private (later; needs a migration) | M21 |
+| D61 | Next milestone (approved 2026-12-21) | M22 = a local LLM provider through Ollama (Phase 3). Stenivo is local-first, but every summary, note, chat answer, brief and topic still goes to the cloud; transcription is already local (M3). With a local model, a whole meeting can stay on the Mac, which matters for confidential meetings and for people who can't send meeting content to a cloud provider. The provider layer was built for it: `LLMProvider` is a Protocol with an `is_local` flag that the UI already shows. No audio work, no migration | Writes over MCP (mark an action item done, add a note: wait until reading has been used, D59); per-app audio capture on the tap (Phase 1.5: Swift work, and the tap still lacks its 3-hour soak); export to Notion/Slack (Phase 3: one more account and token per service); M3b cloud STT (needs D6) | M22 |
+| D62 | Which local runtime (approved 2026-12-21) | Ollama, talked to over its HTTP API on loopback (`http://127.0.0.1:11434` by default; Settings refuses any host that isn't loopback, so meeting text can't leave the Mac this way). The user installs Ollama and pulls a model themselves; Stenivo lists the models Ollama has (`/api/tags`) and the user picks one, so we neither bundle nor choose a model. Structured output uses Ollama's `format` with the JSON schema of the same Pydantic model the Anthropic provider uses. No new dependency: `httpx` is already installed (made explicit) | MLX in our process (Apple Silicon only, a large dependency, and model downloads and memory become ours to manage); a llama.cpp server or LM Studio through an OpenAI-compatible API (works, but structured output support varies more; can come later behind the same provider); bundling a model (gigabytes in the app) | M22 |
+| D63 | What it covers (approved 2026-12-21) | One provider for everything, chosen in Settings › AI: *Claude* (default, as today) or *On this Mac (Ollama)* with a model for live notes and one for the summary (the same by default). It is used by every AI feature: live notes, summary, chat, ask across meetings, templates, follow-up drafts, prep briefs and topics. If the local model fails or isn't running, the feature shows a clear error ("Ollama isn't running" / "model not found") and the meeting keeps its transcript; it **never falls back to the cloud**, because that would send content the user chose to keep local. Each meeting already records which provider wrote its notes | Choose per feature (local for live notes, Claude for the summary: flexible, but harder to reason about where content goes); fall back to Claude on failure (silently breaks the privacy choice); local live notes only | M22 |
+| D64 | Quality and limits (approved 2026-12-21) | The same prompts, the same Pydantic validation and the same evidence rules (notes need transcript line ids; owners and dates stay null unless said). Invalid JSON gets one retry, then a typed `BadOutputError`, as today. Ollama's context window is set per call from the prompt's size (`num_ctx`), so long transcripts aren't cut short without anyone knowing; the existing chunked summary for long meetings is used as is. Calls get a longer timeout, and live notes run less often while the previous pass is still running (no queue builds up). Usage is recorded in `llm_calls` with tokens and ms and no cost. Settings shows a one-line note that local models are slower and less accurate than Claude | Hand-written per-model prompts (more to maintain); a fixed context size (silently truncates long meetings); streaming partial notes (later) | M22 |
 
 ## 2. Assumptions (low-risk, reversible — proceeding unless told otherwise)
 
@@ -1375,6 +1381,73 @@ Built 2026-12-21. Differences from the tasks above:
 Not checked here (needs the user): adding it to Claude Desktop or Claude Code
 from the Settings snippet and asking about a real meeting.
 
+### M22 — Local LLM provider (Ollama) ◐ (built; manual check pending)
+Why: transcription is already local, but notes, summaries, chat, briefs and
+topics all go to the cloud. A local model lets a whole meeting stay on the
+Mac. The provider layer was designed for it (`LLMProvider` Protocol,
+`is_local`).
+How it fits: a new `stenivo.llm.ollama_provider.OllamaProvider` implementing
+`LLMProvider` over `httpx` on loopback (D62). `services.py` picks it when the
+user chooses it (D63). Nothing in notes, chat, briefs or topics changes: they
+already call `parse()` with a Pydantic output type and map `ProviderError`s.
+Tasks:
+1. Settings (D62, D63): `llm_provider` gains `"ollama"`; new `ollama_url`
+   (loopback only, validated), `ollama_incremental_model` and
+   `ollama_final_model` (free text checked against `/api/tags`).
+2. Provider (D62, D64): `/api/chat` with `stream: false`, `format` = the
+   output model's JSON schema, `options.num_ctx` sized from the prompt;
+   system, context and user as messages, meeting text in the same delimited
+   blocks; parse with the Pydantic model, one retry on invalid output, then
+   `BadOutputError`. Map connection refused → `UnavailableError` ("Ollama
+   isn't running"), 404 model → `NotConfiguredError`, timeouts →
+   `UnavailableError`. `is_local = True`. Usage (prompt/eval tokens, ms) into
+   `llm_calls`, cost null.
+3. Live notes pacing (D64): skip a pass while one is still running (check
+   what M5 does today; add only what's missing).
+4. API: `GET /api/llm/ollama/models` (models Ollama has, or why it can't be
+   reached); the existing `/api/info` reports `llm_is_local`.
+5. UI: Settings › AI gets *On this Mac (Ollama)*, the server address, the
+   two model pickers from the list, a status line (running / not running /
+   no models, with a link to ollama.com), and the note on speed and
+   accuracy. The model gate and the meeting's "written by" show the local
+   model.
+6. Docs: README (installing Ollama, pulling a model, choosing it, what stays
+   local), ARCHITECTURE (provider, no cloud fallback), CLAUDE.md (live test
+   command).
+Acceptance: with Ollama chosen and a model pulled, a recorded meeting gets
+live notes, a summary, chat answers, a follow-up draft, a brief and topics
+with no request to any host but loopback; with Ollama stopped, each feature
+says so and nothing is sent to Claude; switching back to Claude works as
+before.
+Tests: the provider against `httpx.MockTransport` (schema sent, `num_ctx`
+sizing, retry then `BadOutputError`, error mapping, usage recorded); the
+settings rules (loopback only); services picking the provider and never
+falling back; the models endpoint; the Settings UI. A `live` test against a
+running Ollama with a small model (the user runs it).
+Manual (needs the user): install Ollama, pull a model, record a meeting with
+it, and judge the notes against Claude's.
+Not in M22: MLX or OpenAI-compatible servers, downloading models from
+Stenivo, per-feature providers, streaming notes.
+Built 2026-12-21. Differences from the tasks above:
+- The runtime HTTP library is `httpx2` (what the Anthropic SDK and MCP already
+  use; `httpx` is only a dev dependency), now listed in `pyproject.toml`.
+- Models are chosen with `UserSettings.live_model()` / `summary_model()` at
+  every call site; if only one Ollama model is set, it serves both.
+- Ollama's replies are parsed with small Pydantic models; an unreadable reply
+  is `BadOutputError`. The client ignores proxy variables (`trust_env=False`).
+- `num_ctx` is 8k to 128k in 4k steps (about 3 characters per token, plus the
+  answer). Calls time out after 15 minutes.
+- Task 3 needed no code: the notes loop already runs one pass at a time and
+  counts the interval from the end of a pass.
+- The meeting's Details tab names the provider ("On this Mac (Ollama)"), and
+  the AI notes badge says *Local* because `/api/info` counts Ollama as local.
+- A conftest guard fails any test whose `OllamaProvider` has no mock
+  transport. The live eval needs `OLLAMA_TEST_MODEL` (the conftest clears
+  `STENIVO_*` variables) and skips when Ollama isn't running.
+
+Not checked here (needs the user): installing Ollama, pulling a model, recording
+a meeting with it, the live eval, and judging the notes against Claude's.
+
 ## 4. Phase 1.5 (after Phase 1 sign-off)
 - Swift Core Audio process-tap helper (`native/`), `TapHelperSource`, removes BlackHole requirement — planned as M10 above.
 - Cloud STT provider if not done in M3b.
@@ -1387,7 +1460,7 @@ from the Settings snippet and asking about a real meeting.
 
 ## 6. Phase 3 (designed for, not built)
 Calendar (Google/Outlook) metadata import, Drive/Notion/Slack/Teams export,
-MCP server over the meeting store (M21 above), local LLM (Ollama/MLX) provider, mobile companion.
+MCP server over the meeting store (M21 above), local LLM (Ollama/MLX) provider (Ollama planned as M22 above), mobile companion.
 
 ## 7. Testing strategy summary
 - Unit tests by default; no network; fakes for audio, STT, LLM.
@@ -1451,3 +1524,6 @@ MCP server over the meeting store (M21 above), local LLM (Ollama/MLX) provider, 
 | 2026-12-21 | PR #22 merged (M20). M21 (MCP server over the meeting store, read-only) planned; D57–D60 open. |
 | 2026-12-21 | D57–D60 approved with the recommended options. |
 | 2026-12-21 | M21 built: `stenivo-mcp` (MCP SDK 2.x over stdio) with six read-only tools over finished meetings (`search_meetings`, `get_meeting`, `get_transcript`, `list_action_items`, `list_topics`, `get_topic`), a read-only SQLite connection (`mode=ro` + `query_only`, schema check), settings `mcp_enabled`/`mcp_transcripts` (off) checked on every call, meeting text labelled as quoted content, counts-only logs, `GET /api/settings/mcp-config`, Settings > Connections with the Claude Desktop and Claude Code setup, docs. Checks: 833 pytest, 155 Vitest, Playwright 10 + 2. Manual (user): connect Claude Desktop or Claude Code and ask about a real meeting. |
+| 2026-12-21 | PR #23 merged (M21; also made three e2e tests wait for a saved transcript line before Stop, which fixed intermittent CI failures). M22 (local LLM provider through Ollama) planned; D61–D64 open. |
+| 2026-12-21 | D61–D64 approved with the recommended options. |
+| 2026-12-21 | M22 built: `OllamaProvider` (`/api/chat` with the output model's JSON schema as `format`, `num_ctx` sized per call, one retry on a bad answer, typed errors, usage without cost), settings `ollama_url` (loopback only) / `ollama_incremental_model` / `ollama_final_model`, `live_model()`/`summary_model()` everywhere, no cloud fallback, `GET /api/llm/ollama/models`, Settings > AI notes *On this Mac (Ollama)* with status and model pickers, a live eval, docs. Checks: 886 pytest, 162 Vitest, Playwright 10 + 2. Manual (user): install Ollama, pull a model, record a meeting with it. |

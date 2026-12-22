@@ -54,6 +54,9 @@ keep `PLAN.md` progress current.
   `indent=2, sort_keys=True`), and a breaking change needs a new schema version.
 - Model IDs come from settings; current IDs: `claude-opus-5-5` (default),
   `claude-sonnet-5-5`, `claude-haiku-5-5`. Never add date suffixes.
+- Pick models with `UserSettings.live_model()` / `summary_model()`, which follow
+  the chosen provider. A local provider (Ollama, loopback only) never falls
+  back to the cloud; tests give `OllamaProvider` a mock transport.
 - Keep it simple: no multi-agent frameworks, no premature optimisation.
 
 ## Commands
@@ -77,6 +80,7 @@ STENIVO_AUDIO_BACKEND=synthetic STENIVO_STT_PROVIDER=fake STENIVO_LLM_PROVIDER=f
 uv run pytest             # unit + integration (no network)
 uv run pytest -m slow     # real local Whisper on fixtures
 uv run pytest -m live     # real external APIs — manual only, never in CI
+OLLAMA_TEST_MODEL=<model> uv run pytest -m live tests/live/test_ollama_notes_live.py -s  # a real local Ollama
 UPDATE_SNAPSHOTS=1 uv run pytest tests/unit/test_export_render.py  # rewrite export snapshots; review the diff
 uv run ruff check . && uv run ruff format --check . && uv run pyright
 cd frontend && npm run lint && npm run format:check && npm run typecheck && npm test

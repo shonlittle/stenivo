@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { ApiKeyField } from '../components/ApiKeyField'
 import { CalendarSettings } from '../components/CalendarSettings'
 import { ConnectionsSettings } from '../components/ConnectionsSettings'
+import { LocalModelSettings } from '../components/LocalModelSettings'
 import { ModelGate } from '../components/ModelGate'
 import { RetentionSettings } from '../components/RetentionSettings'
 import { useTheme } from '../hooks/useTheme'
@@ -261,7 +262,11 @@ export function SettingsPage() {
 
       <Section
         title="AI notes"
-        description="The transcript is sent to the AI provider to write notes and the summary."
+        description={
+          values.llm_provider === 'anthropic'
+            ? 'The transcript is sent to the AI provider to write notes and the summary.'
+            : 'Notes and the summary are written on this Mac; the transcript stays here.'
+        }
       >
         <Field label="Provider" name="llm_provider" locked={locked}>
           <select
@@ -273,6 +278,7 @@ export function SettingsPage() {
             }
           >
             <option value="anthropic">Anthropic Claude</option>
+            <option value="ollama">On this Mac (Ollama)</option>
             <option value="fake">Demo notes — nothing leaves this Mac</option>
           </select>
         </Field>
@@ -285,6 +291,7 @@ export function SettingsPage() {
             </div>
           </>
         )}
+        {values.llm_provider === 'ollama' && <LocalModelSettings {...props} />}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Update notes every (seconds)" name="notes_interval_seconds" locked={locked}>
             <NumberInput

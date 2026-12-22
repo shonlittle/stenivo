@@ -1,6 +1,7 @@
 import { apiFetch } from './api'
 import type {
   CredentialStatus,
+  LocalModelsView,
   McpClientConfig,
   RetentionPreview,
   RetentionStatus,
@@ -16,6 +17,9 @@ export const patchSettings = (patch: Partial<Record<keyof UserSettings, unknown>
 
 /** M21: the Claude Desktop / Claude Code config for this install. */
 export const getMcpConfig = () => apiFetch<McpClientConfig>('/settings/mcp-config')
+
+/** M22: the models Ollama on this Mac has pulled, at the saved address. */
+export const getOllamaModels = () => apiFetch<LocalModelsView>('/llm/ollama/models')
 
 export const getCredentials = () => apiFetch<CredentialStatus[]>('/settings/credentials')
 

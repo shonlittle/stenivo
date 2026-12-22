@@ -38,6 +38,23 @@ def _no_real_llm(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(anthropic, "AsyncAnthropic", refuse)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_ollama(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Outside ``-m live`` no test may reach a real Ollama: tests pass a mock transport."""
+    if request.node.get_closest_marker("live") is not None:
+        return
+    from stenivo.llm import ollama_provider
+
+    original = ollama_provider.OllamaProvider._client  # pyright: ignore[reportPrivateUsage]
+
+    def guarded(self: ollama_provider.OllamaProvider, timeout: float) -> object:
+        if self._transport is None:  # pyright: ignore[reportPrivateUsage]
+            raise AssertionError("Tests must give OllamaProvider a mock transport")
+        return original(self, timeout)
+
+    monkeypatch.setattr(ollama_provider.OllamaProvider, "_client", guarded)
+
+
 @pytest.fixture
 def frontend_dist(tmp_path: Path) -> Path:
     dist = tmp_path / "dist"

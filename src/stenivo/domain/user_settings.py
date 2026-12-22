@@ -7,12 +7,54 @@ as locked, so a developer's ``.env`` always wins.
 
 from __future__ import annotations
 
+import ipaddress
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 ModelId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9.\-]{1,99}$")]
+# Ollama names look like "llama3.2", "qwen3:8b" or "hf.co/org/repo:Q4_K_M"; empty = not chosen.
+LocalModelId = Annotated[
+    str, StringConstraints(pattern=r"^$|^[A-Za-z0-9][A-Za-z0-9._:/\-]{0,199}$")
+]
+DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 Theme = Literal["system", "light", "dark"]
+
+
+def loopback_url(value: str) -> str:
+    """An http(s) address on this Mac only, normalised without a trailing slash.
+
+    The local model must stay local (D62): a remote Ollama would receive the
+    whole transcript, so any host that isn't loopback is refused.
+    """
+    value = value.strip()
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError as exc:
+        raise ValueError("Enter an address like http://127.0.0.1:11434") from exc
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("Enter an address like http://127.0.0.1:11434")
+    if parts.username or parts.password or parts.query or parts.fragment:
+        raise ValueError("The address can't contain a user name, query or fragment")
+    if parts.path not in ("", "/"):
+        raise ValueError("Enter only the server address, without a path")
+    host = parts.hostname
+    if host != "localhost":
+        try:
+            loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            loopback = False
+        if not loopback:
+            raise ValueError("The local model must run on this Mac (127.0.0.1 or localhost)")
+    netloc = f"[{host}]" if ":" in host else host
+    if port is not None:
+        netloc = f"{netloc}:{port}"
+    return f"{parts.scheme}://{netloc}"
+
+
+LoopbackUrl = Annotated[str, AfterValidator(loopback_url)]
 CalendarId = Annotated[str, StringConstraints(min_length=1, max_length=300)]
 
 
@@ -31,9 +73,13 @@ class UserSettings(BaseModel):
     whisper_model: Literal["tiny", "base", "small", "medium", "large-v3"] = "small"
     voice_separation: bool = True  # in-person meetings: Speaker 1, Speaker 2, …
     # AI notes
-    llm_provider: Literal["anthropic", "fake"] = "anthropic"
+    llm_provider: Literal["anthropic", "ollama", "fake"] = "anthropic"
     incremental_model: ModelId = "claude-opus-5-5"
     final_model: ModelId = "claude-opus-5-5"
+    # Local models through Ollama (M22): loopback only, never a cloud fallback
+    ollama_url: LoopbackUrl = DEFAULT_OLLAMA_URL
+    ollama_incremental_model: LocalModelId = ""
+    ollama_final_model: LocalModelId = ""
     notes_interval_seconds: float = Field(default=90, ge=15, le=3600)
     notes_min_new_words: int = Field(default=150, ge=0, le=10_000)
     default_template_id: str = "general"
@@ -58,6 +104,18 @@ class UserSettings(BaseModel):
     mcp_transcripts: bool = False
     # Appearance
     theme: Theme = "system"
+
+    def live_model(self) -> str:
+        """The model for live notes and quick calls, for the chosen provider."""
+        if self.llm_provider == "ollama":
+            return self.ollama_incremental_model or self.ollama_final_model
+        return self.incremental_model
+
+    def summary_model(self) -> str:
+        """The model for the summary, chat, drafts, briefs and topics."""
+        if self.llm_provider == "ollama":
+            return self.ollama_final_model or self.ollama_incremental_model
+        return self.final_model
 
 
 class SettingsView(BaseModel):

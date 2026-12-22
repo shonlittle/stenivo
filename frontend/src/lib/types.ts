@@ -487,9 +487,13 @@ export interface UserSettings {
   whisper_model: 'tiny' | 'base' | 'small' | 'medium' | 'large-v3'
   /** In-person meetings: label each voice (Speaker 1, Speaker 2, …). */
   voice_separation: boolean
-  llm_provider: 'anthropic' | 'fake'
+  llm_provider: 'anthropic' | 'ollama' | 'fake'
   incremental_model: string
   final_model: string
+  // Local models through Ollama (M22): loopback only; '' = not chosen
+  ollama_url: string
+  ollama_incremental_model: string
+  ollama_final_model: string
   notes_interval_seconds: number
   notes_min_new_words: number
   default_template_id: string
@@ -728,4 +732,19 @@ export interface McpClientConfig {
   env: Record<string, string>
   claude_desktop: string
   claude_code: string
+}
+
+/** M22: a model Ollama on this Mac has pulled. */
+export interface LocalModel {
+  name: string
+  size_bytes: number | null
+  parameter_size: string | null
+}
+
+/** M22: what Ollama at the saved address has; not reaching it is an answer. */
+export interface LocalModelsView {
+  url: string
+  reachable: boolean
+  models: LocalModel[]
+  error: string | null
 }
