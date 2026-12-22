@@ -48,6 +48,6 @@ async def info(services: ServicesDep) -> AppInfo:
             transcription_provider=user.stt_provider,
             transcription_is_local=user.stt_provider != "cloud",
             llm_provider=user.llm_provider,
-            llm_is_local=user.llm_provider == "fake",
+            llm_is_local=user.llm_provider in ("fake", "ollama"),
         ),
     )

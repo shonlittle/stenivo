@@ -312,4 +312,28 @@ describe('SettingsPage', () => {
       screen.getByRole('checkbox', { name: /Let Claude and other MCP apps read my meetings/ }),
     ).not.toBeChecked()
   })
+
+  it('switches notes to a local model through Ollama (M22)', async () => {
+    const { calls } = mockApi(
+      routes({
+        'GET /llm/ollama/models': {
+          url: 'http://127.0.0.1:11434',
+          reachable: true,
+          models: [{ name: 'qwen3:8b', size_bytes: 5, parameter_size: '8B' }],
+          error: null,
+        },
+      }),
+    )
+    renderPage()
+    await screen.findByRole('option', { name: 'On this Mac (Ollama)' })
+    const provider = screen
+      .getAllByRole('combobox', { name: 'Provider' })
+      .find((el) => el.querySelector('option[value="ollama"]'))!
+    expect(screen.getByLabelText('Anthropic API key')).toBeInTheDocument()
+    await userEvent.selectOptions(provider, 'ollama')
+    await waitFor(() => expect(patches(calls)).toContainEqual({ llm_provider: 'ollama' }))
+    expect(await screen.findByText('Ollama is running with 1 model.')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Anthropic API key')).not.toBeInTheDocument()
+    expect(screen.getByText(/the transcript stays here/)).toBeInTheDocument()
+  })
 })

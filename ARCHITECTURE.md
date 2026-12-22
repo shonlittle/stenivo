@@ -29,7 +29,7 @@
 | System audio (default, M10) | Native **Core Audio process tap** helper (Swift CLI, macOS 14.4+) streaming PCM to Python | new | Removes BlackHole setup and the Multi-Output volume-control problem. Isolated behind `Source` (`TapHelperSource`). D13–D16. |
 | STT (default) | **faster-whisper** (CTranslate2, int8 CPU), local | evolves IA's `openai-whisper` | Same Whisper models, ~4× faster, no PyTorch, segment timestamps. Private by default. |
 | STT (optional) | Cloud streaming provider adapter (e.g. Deepgram or AssemblyAI) | new | True low-latency interim results + diarization. Opt-in, clearly labelled "external". **[DECISION]** which vendor. |
-| LLM | **Anthropic SDK** (current 1.x), `client.messages.parse()` with Pydantic `output_format` | reused provider, new usage | Structured outputs validated against Pydantic schemas; prompt caching for stable system prompts. Provider interface allows others later. |
+| LLM | **Anthropic SDK** (current 1.x), `client.messages.parse()` with Pydantic `output_format` | reused provider, new usage | Structured outputs validated against Pydantic schemas; prompt caching for stable system prompts. Provider interface allows others: M22 adds Ollama (local, `httpx2` on loopback). |
 | DB | **SQLite** (WAL) via **SQLAlchemy 2.0** + **Alembic**; **FTS5** for search | new | Local, single file, migrations, crash-safe. FTS5 gives Phase 1 search without embeddings. |
 | Secrets | macOS **Keychain** via `keyring`; env vars as dev fallback | change (plaintext .env) | Keys never in files, logs, or frontend. |
 | Paths | `platformdirs` → `~/Library/Application Support/Stenivo/` | new | Data outside the repo by construction. |
@@ -111,6 +111,7 @@ src/stenivo/
   llm/
     base.py               # LLMProvider protocol (parse → typed output + usage), ProviderError types
     anthropic_provider.py # messages.parse, cached system prompt, error mapping
+    ollama_provider.py    # M22: local models via Ollama on loopback (format = JSON schema)
     fake.py               # ScriptedLLMProvider (tests), DemoLLMProvider (demo/e2e)
   notes/
     schemas.py            # NotesDelta, FinalNotes, ChunkDigest (the model's structured output)
@@ -674,6 +675,47 @@ install: the `stenivo-mcp` script next to the running interpreter (else
 `python -m stenivo.mcp.server`), plus `STENIVO_DATA_DIR` / `STENIVO_PORT`
 when they differ from the defaults. No token or key is in it.
 
+### Local models through Ollama (M22, D61–D64)
+
+`OllamaProvider` implements `LLMProvider` (`name = "ollama"`, `is_local = True`)
+over Ollama's HTTP API with `httpx2`. Settings › AI notes chooses one provider
+for every AI feature (D63); `services.llm_for` returns it, and callers pick the
+model with `UserSettings.live_model()` / `summary_model()` (the Ollama models
+when Ollama is chosen; one model serves both if only one is set).
+
+- **Loopback only** (D62): `UserSettings.ollama_url` must be http(s) on
+  127.0.0.1, `::1` or localhost, without a path or user info; the client
+  ignores proxy environment variables (`trust_env=False`), so meeting text
+  can't leave the Mac this way. A client is opened per call: calls are local
+  and nothing stays open when the loop ends.
+- **Request**: `POST /api/chat` with `stream: false`, the system prompt and one
+  user turn (cached context first, then the question, in the same delimited
+  blocks as for Claude), `format` = the output model's JSON schema with every
+  property required (small models skip optional lists), `think: false` (thinking
+  counts against the output limit and can use all of it),
+  `temperature: 0`, `num_predict` = `max_tokens`, and `num_ctx` sized from the
+  prompt plus the answer (8k to 128k, in 4k steps) so a long transcript isn't
+  silently truncated (D64).
+- **Answer**: validated with the same Pydantic model; an answer that doesn't
+  match gets one retry, then `BadOutputError`; `done_reason: "length"` is a
+  cut-off `BadOutputError`. Both attempts' tokens count.
+- **Errors**: connection refused → `UnavailableError` ("Ollama isn't
+  running…"), timeout (15 min) → `UnavailableError`, 404 → `NotConfiguredError`
+  (model not pulled), 5xx/429 → `UnavailableError`, other 4xx →
+  `BadRequestError`; no model chosen → `NotConfiguredError` before any request.
+- **No cloud fallback** (D63): a failure is shown like any provider failure
+  (notes banner, meeting needs attention, retry), never retried with Claude.
+- **Usage**: `llm_calls` gets the model, prompt/eval token counts and ms; a
+  local call doesn't set the meeting's `used_external_processing`.
+- **Live notes pacing** (D64): unchanged. The notes loop already runs one pass
+  at a time and starts the interval when a pass ends, so a slow model makes
+  passes less frequent rather than queueing them.
+
+`GET /api/llm/ollama/models` lists the models Ollama has pulled at the saved
+address (`/api/tags`), or `reachable: false` with the reason; Settings uses it
+for the model pickers and the status line. Stenivo never pulls or chooses a
+model.
+
 ## 8. Session lifecycle
 
 ```
@@ -843,6 +885,7 @@ REST (`/api`, JSON, Pydantic models, token header):
 | POST | `/reminders/dismiss` | `{id}`: *Not this one* (not asked again today) |
 | GET/PATCH | `/settings` | non-secret settings (a retention change wakes the retention job; a calendar or reminder change checks reminders at once) |
 | GET | `/settings/mcp-config` | M21: the Claude Desktop JSON and `claude mcp add` line for this install (command path and env; no secrets) |
+| GET | `/llm/ollama/models` | M22: the models Ollama on this Mac has pulled, or `reachable: false` with the reason |
 | GET | `/retention`, `/retention/preview?audio_retention_days=&meeting_retention_days=` | last run and its counts / what those settings would delete now (counts only) |
 | POST | `/retention/run` | clean up now |
 | GET | `/info` | app version and where the *next* meeting is processed (from Settings) |
@@ -961,7 +1004,7 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
   parameters or HTTP request bodies (`sqlalchemy.engine`, `aiosqlite`,
   `anthropic`, `httpx*`, `mcp`) are held at WARNING even at `STENIVO_LOG_LEVEL=DEBUG`.
 - No network in tests: outside `-m live`, constructing the Anthropic client
-  fails the test.
+  fails the test, and an `OllamaProvider` without a mock transport fails it too.
 - External processing is explicit: a meeting records which providers saw its
   data; the start screen states "Audio stays on this Mac" vs "Audio is sent to
   <provider>".

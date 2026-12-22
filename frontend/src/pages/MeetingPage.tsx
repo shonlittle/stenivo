@@ -512,7 +512,7 @@ function Details({ meeting, status }: { meeting: MeetingDetail; status: MeetingS
     ['Transcript lines', String(meeting.counts.transcript_segments)],
     ['Notes', `${meeting.counts.notes} (${meeting.counts.action_items} action items)`],
     ['Transcription', meeting.transcription_provider ?? '—'],
-    ['AI notes', meeting.llm_provider ?? '—'],
+    ['AI notes', providerName(meeting.llm_provider)],
     [
       'Processing',
       meeting.used_external_processing
@@ -606,4 +606,15 @@ function EditableTitle({ meetingId, initial }: { meetingId: string; initial: str
       className="min-w-0 flex-1 basis-48 rounded bg-transparent px-1 text-base font-semibold outline-none focus:bg-bg"
     />
   )
+}
+
+const PROVIDER_NAMES: Record<string, string> = {
+  anthropic: 'Anthropic Claude',
+  ollama: 'On this Mac (Ollama)',
+  fake: 'Demo notes',
+}
+
+function providerName(provider: string | null): string {
+  if (!provider) return '—'
+  return PROVIDER_NAMES[provider] ?? provider
 }

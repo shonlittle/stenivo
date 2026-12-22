@@ -176,7 +176,7 @@ class LibraryChatService:
         plan_result = await self._call(
             provider,
             purpose=PLAN_PURPOSE,
-            model=user.incremental_model,
+            model=user.live_model(),
             system=PLAN_SYSTEM_PROMPT,
             user=plan_user_message(
                 today=self._today(), filters=thread.filters, history=history, question=question
@@ -221,7 +221,7 @@ class LibraryChatService:
             result = await self._call(
                 provider,
                 purpose=ANSWER_PURPOSE,
-                model=user.final_model,
+                model=user.summary_model(),
                 system=ANSWER_SYSTEM_PROMPT,
                 user=answer_user_message(
                     meetings=packed.meetings, history=history, question=question

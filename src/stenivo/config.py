@@ -81,9 +81,13 @@ class Settings(BaseSettings):
     speaker_threshold: float = Field(default=0.3, ge=0.0, le=1.0)
 
     # --- LLM ----------------------------------------------------------------
-    llm_provider: Literal["anthropic", "fake"] = "anthropic"
+    llm_provider: Literal["anthropic", "ollama", "fake"] = "anthropic"
     incremental_model: str = "claude-opus-5-5"
     final_model: str = "claude-opus-5-5"
+    # Local models (M22): checked as loopback-only by UserSettings.
+    ollama_url: str = "http://127.0.0.1:11434"
+    ollama_incremental_model: str = ""
+    ollama_final_model: str = ""
     notes_interval_seconds: float = Field(default=90, gt=0)
     notes_min_new_words: int = Field(default=150, ge=0)
 

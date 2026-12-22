@@ -310,7 +310,7 @@ class FollowupService:
 
         user = (await self._settings.get()).values
         provider = self._provider_factory(user)
-        model = user.final_model
+        model = user.summary_model()
         started = time.monotonic()
         try:
             result = await provider.parse(

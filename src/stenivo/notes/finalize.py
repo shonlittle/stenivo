@@ -112,7 +112,7 @@ class Finalizer:
 
         user = (await self._settings.get()).values
         provider = self._provider_factory(user)
-        model = user.final_model
+        model = user.summary_model()
         context = await self._repo.context(meeting_id)
         template = await self._templates.for_meeting(meeting_id)
         manual = await self._repo.manual_notes(meeting_id)

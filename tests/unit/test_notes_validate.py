@@ -105,3 +105,14 @@ def test_updates_and_resolutions_must_target_open_unlocked_items() -> None:
         (2, None, "EU first"),
     ]
     assert clean.dropped == 6
+
+
+def test_segment_tags_copied_into_text_are_removed() -> None:
+    new = NewItem(
+        kind=NoteKind.DECISION, text="Ship it [seg:1] on Friday. [seg:1 00:00:10 Me]", evidence=[1]
+    )
+    clean = validate_delta(
+        delta(rolling_summary="They will ship. [seg:1]", add=[new]), [], segs((1, "Me", "Ship it."))
+    )
+    assert clean.adds[0].text == "Ship it on Friday."
+    assert clean.rolling_summary == "They will ship."
