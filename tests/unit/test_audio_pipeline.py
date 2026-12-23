@@ -243,3 +243,25 @@ def test_system_watchdog_uses_the_sources_help_and_permission_warning() -> None:
     h.source.push(tone(1.0))
     h.run()
     assert ("system_audio_permission", False) in h.warnings()
+
+
+def test_an_unheard_app_replaces_the_generic_silence_warning() -> None:
+    h = Harness(AudioSource.SYSTEM)
+    h.source.push(silence(21.0))
+    h.run()
+    assert ("no_system_audio", True) in h.warnings()
+
+    h.source.app_alert = "Not hearing Zoom."  # type: ignore[attr-defined]
+    h.source.push(silence(1.0))
+    h.run()
+    assert h.warnings()[-2:] == [("app_not_heard", True), ("no_system_audio", False)]
+
+    h.source.app_alert = "Zoom has quit."  # type: ignore[attr-defined]
+    h.source.push(silence(1.0))
+    h.run()
+    assert h.warnings()[-2:] == [("app_not_heard", False), ("app_not_heard", True)]
+
+    h.source.app_alert = None  # type: ignore[attr-defined]
+    h.source.push(tone(1.0))
+    h.run()
+    assert h.warnings()[-1] == ("app_not_heard", False)

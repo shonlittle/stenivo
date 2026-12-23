@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from stenivo.domain.enums import MeetingStatus as S
+from stenivo.domain.user_settings import BundleId
 
 Action = Literal["start", "pause", "resume", "stop", "finish", "complete", "fail"]
 
@@ -70,6 +71,9 @@ class StartRequest(BaseModel):
 
     mic_device: str | None = Field(default=None, max_length=200)
     system_device: str | None = Field(default=None, max_length=200)
+    # "This Mac" only (M23): a bundle ID records that app, "" everything; None
+    # uses the app chosen last time if it is using audio.
+    system_app: BundleId | Literal[""] | None = None
     echo_gate_seconds: float | None = Field(default=None, ge=0, le=5)
     # In person: how many people will talk, if the user says (helps voice separation).
     expected_speakers: int | None = Field(default=None, ge=1, le=10)
@@ -84,6 +88,7 @@ class SourceView(BaseModel):
     source: str
     state: str
     device_name: str | None
+    app: str | None = Field(default=None, description="The only app recorded, by name (M23)")
     warnings: list[SourceWarning] = []
 
 

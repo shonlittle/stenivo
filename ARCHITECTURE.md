@@ -235,6 +235,21 @@ device warm and avoids re-permission prompts). Stop = streams closed, queues
   when the output changes), AVAudioConverter to 16 kHz mono, raw float32 on
   stdout, JSON status on stderr; it exits when its stdin closes. Its exit or
   stall is handled by the normal device-loss path (restart every 2 s).
+- One app (M23, D65–D68): `--app <bundle id>` builds the tap from a list to
+  *include*: the app's audio processes, matched as `<id>` or `<id>.*`
+  (`TapCore.belongs`), because browsers and Electron apps play from helper
+  processes. The helper follows Core Audio's process list and updates the
+  running tap (`kAudioTapPropertyDescription`), so a new helper is heard
+  without a gap. The aggregate device doesn't wait for the tap's first sound
+  (`TapAutoStart` off), otherwise a quiet app would look like a lost device.
+  `--list-apps` prints the running apps that use audio (no permission needed);
+  Safari and FaceTime are left out because their sound comes from shared
+  processes. `app_silent_while_playing` (15 s without the app while another
+  plays) and `app_gone` become the `app_not_heard` warning, which replaces the
+  generic "no system audio" ones. The line `record_everything` on stdin turns
+  the running tap into the global one; the source also forgets the app, so a
+  restart records everything too. Bundle IDs are validated before they become
+  an argument, and which apps run is never logged.
 
 ## 6. Transcription
 
@@ -848,6 +863,7 @@ REST (`/api`, JSON, Pydantic models, token header):
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/devices` | input devices, default + hint matches; `system_tap` ("This Mac") when call audio can be recorded without BlackHole |
+| GET | `/devices/audio-apps` | M23: running apps whose sound can be recorded alone, those using the microphone first |
 | GET/POST | `/meetings` | list (search `q`, filter type/status/date/`topic_id`, sort, paginate) / create |
 | GET/PATCH/DELETE | `/meetings/{id}` | detail / edit title, type, participants (an `id` keeps a participant and its speaker matches) / delete |
 | GET/PUT | `/meetings/{id}/speakers` | speaker labels heard (with line counts, in order of first appearance) / match a label to a participant (`null` clears) |
@@ -857,6 +873,7 @@ REST (`/api`, JSON, Pydantic models, token header):
 | GET | `/meetings/{id}/session` | status, elapsed time, sources, allowed actions |
 | POST | `/meetings/{id}/session/{start,pause,resume,stop}` | lifecycle (start takes optional devices) |
 | POST | `/meetings/{id}/session/finish` | finish an interrupted / failed meeting |
+| POST | `/meetings/{id}/session/record-everything` | M23: record all sound instead of one app's, without stopping |
 | POST | `/meetings/{id}/session/keep` | answer "has the meeting ended?" with keep recording (`stop_asking`: don't ask again in this meeting) |
 | GET | `/meetings/{id}/transcript` | paginated segments, with `speaker_name` where the label is matched |
 | GET | `/meetings/{id}/notes` | notes, rolling summary, final summary, status, token usage |

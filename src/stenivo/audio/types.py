@@ -59,6 +59,7 @@ WarningCode = Literal[
     "no_system_audio",  # system source silent since start (routing problem)
     "system_audio_lost",  # system source went silent mid-meeting
     "system_audio_permission",  # tap: exact silence while another app plays (M10)
+    "app_not_heard",  # tap: only one app is recorded and it is silent or gone (M23)
     "mic_permission",  # mic delivers exact digital silence: permission denied?
     "device_lost",
     "overrun",  # consumer too slow; oldest audio dropped

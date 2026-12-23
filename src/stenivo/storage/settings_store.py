@@ -60,11 +60,12 @@ class SettingsStore:
         except ValidationError as exc:
             raise ValueError(_first_error(exc)) from exc
 
+        stored = validated.model_dump(mode="json")
         async with self._db.session() as session, session.begin():
             for key in values:
                 await session.execute(delete(m.Setting).where(m.Setting.key == key))
                 if values[key] is not None:
-                    session.add(m.Setting(key=key, value_json=getattr(validated, key)))
+                    session.add(m.Setting(key=key, value_json=stored[key]))
         return await self.get()
 
     def _defaults(self) -> dict[str, Any]:

@@ -28,8 +28,10 @@ approved 2026-12-20) is built; it waits for the user's check of the notification
 window coming forward in Stenivo.app with a real calendar meeting. PR #22 merged. M21 (an MCP server over
 the meeting store, D57–D60 approved 2026-12-21) is built; it waits for the user to
 connect Claude Desktop or Claude Code and ask about a real meeting (PR #23 merged).
-M22 (a local LLM provider through Ollama, D61–D64 approved 2026-12-21) is built; it waits for
-the user to install Ollama, pull a model and record a meeting with it.
+M22 (a local LLM provider through Ollama, D61–D64 approved 2026-12-21) is built and its live
+test passes with `gemma4:12b` (PR #24 merged); it waits for the user to record a meeting with it.
+M23 (record only the call app's sound, D65–D68 approved 2026-12-22) is built; it waits for
+the user's real call with music playing.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -99,6 +101,10 @@ the user to install Ollama, pull a model and record a meeting with it.
 | D62 | Which local runtime (approved 2026-12-21) | Ollama, talked to over its HTTP API on loopback (`http://127.0.0.1:11434` by default; Settings refuses any host that isn't loopback, so meeting text can't leave the Mac this way). The user installs Ollama and pulls a model themselves; Stenivo lists the models Ollama has (`/api/tags`) and the user picks one, so we neither bundle nor choose a model. Structured output uses Ollama's `format` with the JSON schema of the same Pydantic model the Anthropic provider uses. No new dependency: `httpx` is already installed (made explicit) | MLX in our process (Apple Silicon only, a large dependency, and model downloads and memory become ours to manage); a llama.cpp server or LM Studio through an OpenAI-compatible API (works, but structured output support varies more; can come later behind the same provider); bundling a model (gigabytes in the app) | M22 |
 | D63 | What it covers (approved 2026-12-21) | One provider for everything, chosen in Settings › AI: *Claude* (default, as today) or *On this Mac (Ollama)* with a model for live notes and one for the summary (the same by default). It is used by every AI feature: live notes, summary, chat, ask across meetings, templates, follow-up drafts, prep briefs and topics. If the local model fails or isn't running, the feature shows a clear error ("Ollama isn't running" / "model not found") and the meeting keeps its transcript; it **never falls back to the cloud**, because that would send content the user chose to keep local. Each meeting already records which provider wrote its notes | Choose per feature (local for live notes, Claude for the summary: flexible, but harder to reason about where content goes); fall back to Claude on failure (silently breaks the privacy choice); local live notes only | M22 |
 | D64 | Quality and limits (approved 2026-12-21) | The same prompts, the same Pydantic validation and the same evidence rules (notes need transcript line ids; owners and dates stay null unless said). Invalid JSON gets one retry, then a typed `BadOutputError`, as today. Ollama's context window is set per call from the prompt's size (`num_ctx`), so long transcripts aren't cut short without anyone knowing; the existing chunked summary for long meetings is used as is. Calls get a longer timeout, and live notes run less often while the previous pass is still running (no queue builds up). Usage is recorded in `llm_calls` with tokens and ms and no cost. Settings shows a one-line note that local models are slower and less accurate than Claude | Hand-written per-model prompts (more to maintain); a fixed context size (silently truncates long meetings); streaming partial notes (later) | M22 |
+| D65 | Next milestone (approved 2026-12-22) | M23 = record only the call app's sound (Phase 1.5's last item; the runner-up in D57 and an alternative in D61). "This Mac" records everything the Mac plays, so music, a video or another app's voice ends up in the transcript as "Others", and from there in the notes. It also keeps unrelated private sound out of the recording. The tap helper (M10) already exists and has run a clean 63-minute call. No migration, no AI change | Writes over MCP (wait until reading has been used, D59); export to Notion/Slack (one more account and token per service); M3b cloud STT (needs D6); no new milestone: finish the open manual checks first (M8–M10, M16, M17, M19–M22) | M23 |
+| D66 | How the app is chosen (approved 2026-12-22) | New meeting gets *Record sound from*: **Everything on this Mac** (default, as today) or one app, from a list of apps that are using audio now, with those using the microphone first (that is usually the call). The last choice is remembered and preselected, but only when that app is running; otherwise it shows Everything and says why. Only with "This Mac"; BlackHole can't tell apps apart | Pick the app that uses the microphone automatically (a wrong guess loses the call); a list of apps to leave out, such as Music (can never lose the call, but every new noisy app has to be added); a fixed list of known call apps | M23 |
+| D67 | Which processes belong to an app (approved 2026-12-22) | An app's own bundle ID plus its helpers (`com.google.Chrome` and `com.google.Chrome.helper`; Slack and other Electron apps work the same way). Helpers that start later are added while recording. For a call in a browser this means the whole browser: macOS can't separate tabs. Safari plays through a WebKit process shared with other apps, and FaceTime through a system process (`avconferenced`), so each is offered only if the spike shows that its sound can be picked out; otherwise the list leaves it out and says to use Everything | Private macOS calls to find the owner of a shared process (can break in any update); the macOS 26 `bundleIDs` tap property alone (would drop macOS 14.4 to 15) | M23 |
+| D68 | When the chosen app isn't heard (approved 2026-12-22) | Losing the call is worse than recording too much, so the choice is easy to undo: if the chosen app has been silent for 15 s while another app plays sound, or has quit, the recording screen warns "Not hearing Zoom. Another app is playing sound." with **Record everything**, which switches the running recording without stopping it. It never switches by itself, because the user chose not to record other apps. The warning never names the other app | Switch to Everything automatically (records sound the user chose to leave out); only warn, and require stopping and restarting | M23 |
 
 ## 2. Assumptions (low-risk, reversible — proceeding unless told otherwise)
 
@@ -1445,13 +1451,88 @@ Built 2026-12-21. Differences from the tasks above:
   transport. The live eval needs `OLLAMA_TEST_MODEL` (the conftest clears
   `STENIVO_*` variables) and skips when Ollama isn't running.
 
-Not checked here (needs the user): installing Ollama, pulling a model, recording
-a meeting with it, the live eval, and judging the notes against Claude's.
+First run against a real Ollama (2026-12-22, `gemma4:12b`) failed and led to three
+fixes: `think: false`, every schema property required, and copied `[seg:N]` tags
+stripped from note text. The live eval then passed in about 8 s.
+Not checked here (needs the user): recording a meeting with it, and judging the
+notes against Claude's.
+
+### M23 — Record only the call app's sound ◐ (built; real call pending)
+Why: "This Mac" records everything the Mac plays. Music, a video or a second
+call becomes "Others" lines, and the notes then treat them as the meeting.
+How it fits: the helper builds its tap from a list of processes to exclude;
+Core Audio offers the same tap built from a list to include
+(`CATapDescription(stereoMixdownOfProcesses:)`). Everything after the helper
+(pipeline, segmenter, watchdogs, transcription) stays the same.
+What is known (checked 2026-12-22 on macOS 26): Core Audio's process list gives
+each process's bundle ID and whether it uses input or output, without the
+recording permission. Chrome and Slack helpers show up as `<app id>.helper`;
+Safari's sound comes from `com.apple.WebKit.GPU` and FaceTime's probably from
+`com.apple.avconferenced`.
+Tasks:
+1. Spike (first, go/no-go recorded here): tap one app while another plays and
+   check that only the first is captured; a helper that starts after the tap;
+   whether changing a live tap's process list (`kAudioTapPropertyDescription`)
+   works or the tap must be rebuilt, and how long the gap is; Safari and
+   FaceTime (D67). Needs the user for the permission and a real call.
+2. Helper: `--list-apps` prints the apps using audio (bundle ID, name, uses
+   the microphone, is playing); `--app <bundle id>` records that app and its
+   helpers and follows the process list as helpers come and go; status lines
+   `app_silent_while_playing`, `app_gone` and `app_heard`; a `record_everything`
+   command on stdin. Stenivo itself stays excluded, and closing stdin still
+   ends the helper.
+3. Python: `TapHelperSource(app=…)`, the new status lines as a typed audio
+   warning, `record_everything()`; the permission warning keeps working when
+   one app is chosen and doesn't fire just because other apps play sound.
+4. API and settings: `GET /api/devices/audio-apps`; `system_app` in the start
+   request (checked as a bundle ID; refused unless the source is "This Mac");
+   `POST` on the running meeting to record everything; the last choice in user
+   settings. Logs carry the event only, never which apps are running.
+5. UI: *Record sound from* in New meeting, shown only with "This Mac"; what is
+   being recorded on the live screen; the D68 warning and its button.
+6. Meeting-end detection (M17) keeps working from the transcript; check that
+   it is unaffected. Starting from a calendar reminder (M20) follows D66.
+7. Docs: README (system audio; browsers record every tab), ARCHITECTURE
+   (sources, helper protocol, permissions), CLAUDE.md if a command is added.
+Acceptance: with a call app chosen and music playing in another app, the
+transcript has the call and none of the music; an app helper that starts
+mid-call is heard; quitting the app or choosing the wrong one gives the warning
+within 20 s, and **Record everything** brings the sound back without stopping
+the recording; Everything behaves exactly as today; Stenivo's own sounds stay
+out.
+Tests: the fake helper speaks the new protocol (app list, app silent, app gone,
+record everything); `TapHelperSource`, the warnings, start validation, the
+remembered choice when the app isn't running, the new endpoints, the New
+meeting and live screens. Helper matching (app and helpers, not look-alikes
+such as `com.google.ChromeX`) is a pure Swift function with its own check.
+Manual (needs the user): the spike's permission prompt and real call, then one
+real call with music playing.
+Not in M23: single browser tabs, several apps at once, a list of apps to leave
+out, choosing the microphone's app automatically.
+Spike (2026-12-22, macOS 26, M2 Max; test tones from small signed programs, and a
+test app that was given the permission): **go**. A tap on one app recorded its
+440 Hz tone at full level and none of another app's 1000 Hz, whose bundle ID
+only looked similar. A helper started during the recording was heard after a
+live update of the running tap, without a gap (rebuilding the tap loses about
+80 ms). With `TapAutoStart` a quiet app delivers no audio at all; without it,
+steady silence before the app plays and after it quits. The finished helper was
+then measured the same way, including `record_everything` and both warnings.
+Built 2026-12-22. Differences from the tasks above:
+- Safari and FaceTime were not tried (they need a person and a call), so the
+  list leaves them out (D67) and New meeting says to keep Everything for them.
+- "Not heard" means the app isn't playing at all while another app is. An app
+  that is playing silence (a quiet call) is not a wrong choice and doesn't warn.
+- Leaving out `system_app` in the start request means "last time's app, if it is
+  using audio"; that is how reminders (M20) and saved drafts follow D66. Falling
+  back to Everything keeps the remembered app.
+- The live screen always says when one app is recorded, with **Record
+  everything** beside it, not only when the warning shows.
+Not checked here (needs the user): a real call with music playing in another app.
 
 ## 4. Phase 1.5 (after Phase 1 sign-off)
 - Swift Core Audio process-tap helper (`native/`), `TapHelperSource`, removes BlackHole requirement — planned as M10 above.
 - Cloud STT provider if not done in M3b.
-- Per-app audio capture (only the meeting app) via the tap helper.
+- Per-app audio capture (only the meeting app) via the tap helper — planned as M23 above.
 
 ## 5. Phase 2 (designed for, not built)
 - Templates: registry already drives extraction schemas; the built-ins per meeting type and the custom editor are M13 above.
@@ -1528,3 +1609,6 @@ MCP server over the meeting store (M21 above), local LLM (Ollama/MLX) provider (
 | 2026-12-21 | D61–D64 approved with the recommended options. |
 | 2026-12-21 | M22 built: `OllamaProvider` (`/api/chat` with the output model's JSON schema as `format`, `num_ctx` sized per call, one retry on a bad answer, typed errors, usage without cost), settings `ollama_url` (loopback only) / `ollama_incremental_model` / `ollama_final_model`, `live_model()`/`summary_model()` everywhere, no cloud fallback, `GET /api/llm/ollama/models`, Settings > AI notes *On this Mac (Ollama)* with status and model pickers, a live eval, docs. Checks: 886 pytest, 162 Vitest, Playwright 10 + 2. Manual (user): install Ollama, pull a model, record a meeting with it. |
 | 2026-12-22 | First run against a real Ollama (`gemma4:12b`) failed: thinking used up the output limit (16,000 tokens, no answer) or the answer had no notes. Fixed: `think: false`, every schema property required, copied `[seg:N]` tags stripped from note text. The live test now passes in about 8 s. Checks: 888 pytest. Still manual (user): record a meeting with it. |
+| 2026-12-22 | PR #24 merged (M22, with the fixes from its first real Ollama run). M23 (record only the call app's sound) planned; D65–D68 open. |
+| 2026-12-22 | D65–D68 approved; M23 can start. |
+| 2026-12-22 | M23 built: spike go; `stenivo-tap --app` / `--list-apps` / `record_everything`, live-updated process list, `app_not_heard` warning, `GET /api/devices/audio-apps`, `POST …/session/record-everything`, remembered `audio_app` setting, *Record sound from* in New meeting and a one-app notice on the live screen, docs. Checks: 898 pytest, 167 Vitest, 6 Swift tests. Manual (user): a real call with music playing. |

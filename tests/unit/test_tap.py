@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -15,9 +16,11 @@ from stenivo.audio.tap import (
     START_HELP,
     THIS_MAC,
     TapHelperSource,
+    list_audio_apps,
     macos_supports_tap,
     tap_available,
 )
+from stenivo.domain.user_settings import AudioApp
 from tests.audio_fakes import FakeBackend, standard_devices
 
 
@@ -158,3 +161,87 @@ def test_device_list_puts_this_mac_first_when_the_tap_is_available() -> None:
     without = list_devices(backend, "blackhole")
     assert without.suggested_system == "BlackHole 2ch"
     assert without.system_tap is None
+
+
+ZOOM = AudioApp(bundle_id="us.zoom.xos", name="Zoom")
+
+
+def wait_for(check: Callable[[], bool], seconds: float = 3.0) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if check():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_lists_the_apps_that_use_audio(fake_tap_helper: Path) -> None:
+    apps = list_audio_apps(fake_tap_helper)
+    assert [(a.name, a.uses_microphone) for a in apps] == [("Zoom", True), ("Music", False)]
+
+
+def test_app_list_errors_are_typed(
+    fake_tap_helper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(SourceUnavailableError, match="can't list"):
+        list_audio_apps(tmp_path / "missing")
+    # A bundle ID that could pass as an option never reaches the command line.
+    monkeypatch.setenv("STENIVO_FAKE_TAP_APPS", '[{"bundle_id": "--check", "name": "x"}]')
+    with pytest.raises(SourceUnavailableError, match="can't list"):
+        list_audio_apps(fake_tap_helper)
+
+
+def test_records_one_app_then_everything(
+    fake_tap_helper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args = tmp_path / "args.json"
+    monkeypatch.setenv("STENIVO_FAKE_TAP_ARGS", str(args))
+    monkeypatch.setenv("STENIVO_FAKE_TAP_SPEED", "8")
+    monkeypatch.setenv("STENIVO_FAKE_TAP_MODE", "app_silent")
+    source = TapHelperSource(fake_tap_helper, exclude_pids=[1], app=ZOOM)
+    assert "Only Zoom" in source.routing_help
+    source.start()
+    try:
+        process = source._process  # pyright: ignore[reportPrivateUsage]
+        assert json.loads(args.read_text())[-2:] == ["--app", "us.zoom.xos"]
+        assert wait_for(lambda: source.app_alert is not None)
+        assert "Not hearing Zoom" in (source.app_alert or "")
+        assert not np.any(collect(source, 0.3))
+
+        source.record_everything()
+        assert source.app_alert is None
+        assert source.app is None
+        assert "Only Zoom" not in source.routing_help
+        assert wait_for(lambda: bool(np.any(collect(source, 0.1))))
+        assert source._process is process  # pyright: ignore[reportPrivateUsage]
+
+        source.restart()  # a lost helper comes back recording everything
+        assert "--app" not in json.loads(args.read_text())
+    finally:
+        source.stop()
+    source.record_everything()  # nothing to do, and no error once stopped
+
+
+def test_app_status_lines(tmp_path: Path) -> None:
+    source = TapHelperSource(tmp_path / "unused", app=ZOOM)
+    source._on_status({"event": "app_gone"})  # pyright: ignore[reportPrivateUsage]
+    assert "Zoom has quit" in (source.app_alert or "")
+    source._on_status({"event": "app_heard"})  # pyright: ignore[reportPrivateUsage]
+    assert source.app_alert is None
+    source.record_everything()
+    source._on_status({"event": "app_gone"})  # pyright: ignore[reportPrivateUsage]
+    assert source.app_alert is None  # late news about an app that no longer matters
+
+
+def test_the_chosen_app_is_never_logged(
+    fake_tap_helper: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("STENIVO_FAKE_TAP_MODE", "app_gone")
+    caplog.set_level("DEBUG")
+    source = TapHelperSource(fake_tap_helper, app=ZOOM)
+    source.start()
+    assert wait_for(lambda: source.app_alert is not None)
+    source.record_everything()
+    source.stop()
+    assert caplog.records
+    assert not any("zoom" in str(vars(r)).lower() for r in caplog.records)

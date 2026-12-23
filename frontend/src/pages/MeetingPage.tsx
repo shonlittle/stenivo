@@ -13,6 +13,7 @@ import { ExportMenu } from '../components/ExportMenu'
 import { FollowupPanel } from '../components/FollowupPanel'
 import { LevelMeter } from '../components/LevelMeter'
 import { ManualNotes } from '../components/ManualNotes'
+import { OneAppBanner } from '../components/OneAppBanner'
 import { PeoplePanel } from '../components/PeoplePanel'
 import { PrepPanel } from '../components/PrepPanel'
 import { TopicChips } from '../components/TopicChips'
@@ -31,6 +32,7 @@ import {
   patchNote,
   refreshNotes,
   renameMeeting,
+  recordEverything,
   sessionAction,
 } from '../lib/meetings'
 import { getMeetingTemplate } from '../lib/templates'
@@ -152,6 +154,18 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
     }
   }
 
+  const widen = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      applySnapshot(await recordEverything(meeting.id))
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   // Recording ended here (Stop, or stopped by itself): re-read how it ended.
   const settled = review && !REVIEW.has(meeting.status)
   useEffect(() => {
@@ -223,6 +237,11 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
   const warnings = Object.entries(state.sources).flatMap(([, live]) =>
     Object.entries(live?.warnings ?? {}).map(([code, message]) => ({ code, message })),
   )
+
+  // Only one app's sound is recorded (M23); null = everything.
+  const onlyApp = snapshot?.live
+    ? (snapshot.sources.find((s) => s.source === 'system')?.app ?? null)
+    : null
 
   const transcript = (
     <TranscriptView
@@ -362,6 +381,7 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
             {w.message}
           </Banner>
         ))}
+        {onlyApp && <OneAppBanner app={onlyApp} busy={busy} onWiden={() => void widen()} />}
       </div>
 
       <div className="min-h-0 flex-1">
