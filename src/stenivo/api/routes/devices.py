@@ -5,13 +5,31 @@ from __future__ import annotations
 import asyncio
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 
 from stenivo.api.deps import ServicesDep
 from stenivo.audio.backend import BackendError
 from stenivo.audio.devices import DeviceList, list_devices
-from stenivo.audio.tap import THIS_MAC, tap_enabled
+from stenivo.audio.sources import SourceUnavailableError
+from stenivo.audio.tap import THIS_MAC, RunningAudioApp, list_audio_apps, tap_enabled
 
 router = APIRouter(prefix="/api/devices", tags=["devices"])
+
+
+class AudioAppsView(BaseModel):
+    apps: list[RunningAudioApp] = []
+    error: str | None = None
+
+
+@router.get("/audio-apps")
+async def get_audio_apps(services: ServicesDep) -> AudioAppsView:
+    """Apps whose sound can be recorded alone with "This Mac" (M23)."""
+    if not tap_enabled(services.env):
+        return AudioAppsView()
+    try:
+        return AudioAppsView(apps=await asyncio.to_thread(list_audio_apps, services.env.tap_helper))
+    except SourceUnavailableError as exc:
+        return AudioAppsView(error=str(exc))
 
 
 @router.get("")

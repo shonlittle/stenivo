@@ -11,16 +11,28 @@
 //                                      the permission is most likely off
 //   {"event":"hearing"}                sound again after that
 //   {"event":"error","code":"…","message":"…"}
-// The helper exits when stdin closes, so it never outlives Stenivo.
+//   with --app only (M23):
+//   {"event":"app_silent_while_playing"}  15 s without the app, another app plays
+//   {"event":"app_gone"}                  the app has not been running for 15 s
+//   {"event":"app_heard"}                 it plays again after either of those
+//   {"event":"recording_everything"}      after the command below
+// The helper exits when stdin closes, so it never outlives Stenivo. One command
+// is read from stdin, a line saying "record_everything": it widens a one-app tap
+// to the whole Mac without a gap.
 // It logs no audio and no content, only device names and formats.
 //
 //   stenivo-tap [--exclude-pid PID]…   stream (default excludes the parent)
+//     --app BUNDLE_ID                  only this app and its helper processes
+//   stenivo-tap --list-apps [--exclude-pid PID]…
+//                                      print the running apps that use audio
 //   stenivo-tap --check                print {"supported":…,"macos":"…"}
 
 import AVFoundation
+import AppKit
 import AudioToolbox
 import CoreAudio
 import Foundation
+import TapCore
 
 let outputRate = 16_000.0
 
@@ -104,17 +116,57 @@ func defaultOutputDevice() throws -> (id: AudioObjectID, uid: String, name: Stri
     return (id, try readString(id, kAudioDevicePropertyDeviceUID), try readString(id, kAudioObjectPropertyName))
 }
 
-/// Whether any process other than the excluded ones is playing audio now.
-func othersArePlaying(excluding excluded: Set<AudioObjectID>) -> Bool {
+/// Every process the audio server knows, playing or not.
+func audioProcesses() -> [AudioObjectID] {
     let system = AudioObjectID(kAudioObjectSystemObject)
     var addr = address(kAudioHardwarePropertyProcessObjectList)
     var size: UInt32 = 0
-    guard AudioObjectGetPropertyDataSize(system, &addr, 0, nil, &size) == noErr, size > 0 else { return false }
+    guard AudioObjectGetPropertyDataSize(system, &addr, 0, nil, &size) == noErr, size > 0 else { return [] }
     var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-    guard AudioObjectGetPropertyData(system, &addr, 0, nil, &size, &objects) == noErr else { return false }
-    return objects.contains { object in
-        !excluded.contains(object)
-            && ((try? readValue(object, kAudioProcessPropertyIsRunningOutput, UInt32(0))) ?? 0) != 0
+    guard AudioObjectGetPropertyData(system, &addr, 0, nil, &size, &objects) == noErr else { return [] }
+    return Array(objects.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
+}
+
+func isOn(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> Bool {
+    ((try? readValue(object, selector, UInt32(0))) ?? 0) != 0
+}
+
+func bundleID(_ object: AudioObjectID) -> String {
+    (try? readString(object, kAudioProcessPropertyBundleID)) ?? ""
+}
+
+/// Whether any process other than the excluded ones is playing audio now.
+func othersArePlaying(excluding excluded: Set<AudioObjectID>) -> Bool {
+    audioProcesses().contains { !excluded.contains($0) && isOn($0, kAudioProcessPropertyIsRunningOutput) }
+}
+
+// MARK: - Apps (M23)
+
+/// The running apps that use audio, those using the microphone first.
+func listApps(excluding excluded: Set<AudioObjectID>) -> [[String: Any]] {
+    var names: [String: String] = [:]
+    for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+        if let id = app.bundleIdentifier, canBeSeparated(id) { names[id] = app.localizedName ?? id }
+    }
+    var found: [String: (microphone: Bool, playing: Bool)] = [:]
+    var own: Set<String> = []
+    for object in audioProcesses() {
+        guard let app = owner(of: bundleID(object), among: Array(names.keys)) else { continue }
+        if excluded.contains(object) { own.insert(app) }
+        let old = found[app] ?? (false, false)
+        found[app] = (
+            old.microphone || isOn(object, kAudioProcessPropertyIsRunningInput),
+            old.playing || isOn(object, kAudioProcessPropertyIsRunningOutput)
+        )
+    }
+    func rank(_ app: String) -> (Int, Int, String) {
+        (found[app]!.microphone ? 0 : 1, found[app]!.playing ? 0 : 1, names[app]!.lowercased())
+    }
+    return found.keys.filter { !own.contains($0) }.sorted { rank($0) < rank($1) }.map {
+        [
+            "bundle_id": $0, "name": names[$0]!, "uses_microphone": found[$0]!.microphone,
+            "playing": found[$0]!.playing,
+        ]
     }
 }
 
@@ -136,6 +188,10 @@ func writeAll(_ pointer: UnsafeRawPointer, _ count: Int) {
 
 final class SystemTap {
     private let excluded: [AudioObjectID]
+    /// Record only this app; nil records everything. Touched on `control` after start.
+    private var app: String?
+    private var description = CATapDescription()
+    private var watch = AppWatch(limit: 15)
     private let control = DispatchQueue(label: "stenivo.tap.control")
     private let io = DispatchQueue(label: "stenivo.tap.io", qos: .userInteractive)
     private let outFormat = AVAudioFormat(
@@ -152,8 +208,71 @@ final class SystemTap {
     private var reportedSilence = false
     private var watchdog: DispatchSourceTimer?
 
-    init(excluding pids: [pid_t]) {
+    init(excluding pids: [pid_t], app: String?) {
         excluded = pids.compactMap(processObject(pid:))
+        self.app = app
+    }
+
+    /// The chosen app's processes; Stenivo's own never count.
+    private func processes(of app: String) -> [AudioObjectID] {
+        audioProcesses().filter { !excluded.contains($0) && belongs(bundleID($0), to: app) }
+    }
+
+    /// Hands the changed description to the running tap; the stream has no gap.
+    private func applyDescription() {
+        var addr = address(kAudioTapPropertyDescription)
+        var value = description
+        let status = withUnsafeMutablePointer(to: &value) {
+            AudioObjectSetPropertyData(tapID, &addr, 0, nil, UInt32(MemoryLayout<CATapDescription>.size), $0)
+        }
+        // Without the recording permission this is refused; the silence check reports that.
+        if status != noErr && status != kAudioDevicePermissionsError {
+            fail(TapError("tap_failed", "Changing what is recorded", status))
+        }
+    }
+
+    /// The app's helpers come and go during a call: follow them.
+    private func followApp() {
+        guard let app else { return }
+        let now = processes(of: app)
+        if Set(now) == Set(description.processes) { return }
+        description.processes = now
+        applyDescription()
+    }
+
+    func recordEverything() {
+        control.async {
+            guard self.app != nil else { return }
+            self.app = nil
+            self.description.processes = self.excluded
+            self.description.isExclusive = true
+            self.applyDescription()
+            self.silentSeconds = 0
+            emit(["event": "recording_everything"])
+        }
+    }
+
+    private func checkApp() {
+        guard let app else { return }
+        followApp()
+        let own = processes(of: app)
+        let event = watch.tick(
+            running: !own.isEmpty,
+            playing: own.contains { isOn($0, kAudioProcessPropertyIsRunningOutput) },
+            othersPlaying: othersArePlaying(excluding: Set(excluded + own))
+        )
+        switch event {
+        case .silentWhilePlaying: emit(["event": "app_silent_while_playing"])
+        case .gone: emit(["event": "app_gone"])
+        case .heard: emit(["event": "app_heard"])
+        case nil: break
+        }
+    }
+
+    /// Whether something this tap should hear is playing.
+    private func soundExpected() -> Bool {
+        guard let app else { return othersArePlaying(excluding: Set(excluded)) }
+        return processes(of: app).contains { isOn($0, kAudioProcessPropertyIsRunningOutput) }
     }
 
     private func markHeard() {
@@ -162,7 +281,7 @@ final class SystemTap {
         heardLock.unlock()
     }
 
-    /// Once a second: exact silence for 3 s while another app plays sound means
+    /// Once a second: exact silence for 3 s while a recorded app plays sound means
     /// the permission is (most likely) off. Runs on the control queue.
     private func checkSilence() {
         heardLock.lock()
@@ -175,7 +294,7 @@ final class SystemTap {
                 reportedSilence = false
                 emit(["event": "hearing"])
             }
-        } else if othersArePlaying(excluding: Set(excluded)) {
+        } else if soundExpected() {
             silentSeconds += 1
             if silentSeconds >= 3 && !reportedSilence {
                 reportedSilence = true
@@ -187,7 +306,8 @@ final class SystemTap {
     }
 
     func start() throws {
-        let description = CATapDescription(stereoGlobalTapButExcludeProcesses: excluded)
+        description = app.map { CATapDescription(stereoMixdownOfProcesses: processes(of: $0)) }
+            ?? CATapDescription(stereoGlobalTapButExcludeProcesses: excluded)
         description.name = "Stenivo system audio"
         description.isPrivate = true
         description.muteBehavior = .unmuted
@@ -200,9 +320,19 @@ final class SystemTap {
 
         let timer = DispatchSource.makeTimerSource(queue: control)
         timer.schedule(deadline: .now() + 1, repeating: 1)
-        timer.setEventHandler { [weak self] in self?.checkSilence() }
+        timer.setEventHandler { [weak self] in
+            self?.checkApp()
+            self?.checkSilence()
+        }
         timer.resume()
         watchdog = timer
+
+        if app != nil {
+            var list = address(kAudioHardwarePropertyProcessObjectList)
+            AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &list, control) { _, _ in
+                self.followApp()
+            }
+        }
 
         var addr = address(kAudioHardwarePropertyDefaultOutputDevice)
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, control) { _, _ in
@@ -229,7 +359,9 @@ final class SystemTap {
             kAudioAggregateDeviceMainSubDeviceKey: output.uid,
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: false,
-            kAudioAggregateDeviceTapAutoStartKey: true,
+            // Waiting for the tap's first sound would leave a one-app recording without
+            // any audio until the app plays, which looks like a lost device.
+            kAudioAggregateDeviceTapAutoStartKey: app == nil,
             kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: output.uid]],
             kAudioAggregateDeviceTapListKey: [
                 [kAudioSubTapDriftCompensationKey: true, kAudioSubTapUIDKey: tapUID]
@@ -321,29 +453,44 @@ if args.contains("--check") {
 }
 
 var excludedPIDs: [pid_t] = []
+var chosenApp: String?
+var listing = false
 var index = 0
 while index < args.count {
     if args[index] == "--exclude-pid", index + 1 < args.count, let pid = pid_t(args[index + 1]) {
         excludedPIDs.append(pid)
         index += 2
+    } else if args[index] == "--app", index + 1 < args.count, !args[index + 1].isEmpty {
+        chosenApp = args[index + 1]
+        index += 2
+    } else if args[index] == "--list-apps" {
+        listing = true
+        index += 1
     } else {
         fail(TapError("usage", "Unknown argument \(args[index])"))
     }
 }
 if excludedPIDs.isEmpty { excludedPIDs = [getppid()] }
+if listing {
+    let apps = listApps(excluding: Set(excludedPIDs.compactMap(processObject(pid:))))
+    let data = try JSONSerialization.data(withJSONObject: ["apps": apps], options: [.sortedKeys])
+    FileHandle.standardOutput.write(data + Data([0x0A]))
+    exit(0)
+}
 
 signal(SIGPIPE, SIG_IGN)
-let tap = SystemTap(excluding: excludedPIDs)
+let tap = SystemTap(excluding: excludedPIDs, app: chosenApp)
 do {
     try tap.start()
 } catch let error as TapError {
     fail(error)
 }
 
-// Exit when Stenivo closes our stdin (or dies).
+// Commands from Stenivo; exit when it closes our stdin (or dies).
 Thread.detachNewThread {
-    var byte: UInt8 = 0
-    while read(STDIN_FILENO, &byte, 1) > 0 {}
+    while let line = readLine() {
+        if line == "record_everything" { tap.recordEverything() }
+    }
     tap.stop()
     exit(0)
 }

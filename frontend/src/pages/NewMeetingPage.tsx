@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 import { useNavigate } from 'react-router'
 
+import { AudioAppSelect } from '../components/AudioAppSelect'
 import { ConsentDialog } from '../components/ConsentDialog'
 import { ModelGate } from '../components/ModelGate'
 import { UpcomingEvents } from '../components/UpcomingEvents'
@@ -40,6 +41,8 @@ export function NewMeetingPage() {
   // null = use the suggested device; a string is the user's explicit choice.
   const [micChoice, setMic] = useState<string | null>(null)
   const [systemChoice, setSystem] = useState<string | null>(null)
+  // M23: null = not chosen here, '' = everything, else the only app to record.
+  const [appChoice, setApp] = useState<string | null>(null)
   const [consentOpen, setConsentOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -68,6 +71,7 @@ export function NewMeetingPage() {
 
   const needsMic = mode !== 'system_only'
   const needsSystem = mode !== 'in_person'
+  const canChooseApp = needsSystem && tap !== null && system === tap
 
   /** Fill the title and people from a calendar event; type, template and mode stay. */
   const pick = (picked: UpcomingEvent) => {
@@ -137,6 +141,7 @@ export function NewMeetingPage() {
         await sessionAction(meeting.id, 'start', {
           mic_device: needsMic && mic ? mic : undefined,
           system_device: needsSystem && system ? system : undefined,
+          system_app: canChooseApp ? (appChoice ?? undefined) : undefined,
           expected_speakers: mode === 'in_person' && people ? Number(people) : undefined,
         })
         void navigate(`/meetings/${meeting.id}/live`)
@@ -249,6 +254,14 @@ export function NewMeetingPage() {
             </label>
           )}
         </div>
+        {canChooseApp && (
+          <AudioAppSelect
+            choice={appChoice}
+            remembered={settings.data?.values.audio_app ?? null}
+            onChange={setApp}
+            className={field}
+          />
+        )}
         <div className="flex items-center justify-between text-xs text-muted">
           <span>
             {devices.isError

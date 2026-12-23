@@ -1,5 +1,6 @@
 import { apiFetch, apiResponse, sessionToken } from './api'
 import type {
+  AudioAppsView,
   ChatMessage,
   ChatView,
   DeviceList,
@@ -98,6 +99,13 @@ export const getActiveSession = () => apiFetch<{ meeting_id: string | null }>('/
 
 export const getDevices = (refresh = false) =>
   apiFetch<DeviceList>(`/devices${refresh ? '?refresh=true' : ''}`)
+
+/** Apps whose sound can be recorded alone with "This Mac". */
+export const getAudioApps = () => apiFetch<AudioAppsView>('/devices/audio-apps')
+
+/** Stop recording only one app's sound; the recording goes on. */
+export const recordEverything = (id: string) =>
+  apiFetch<SessionSnapshot>(`/meetings/${id}/session/record-everything`, json({}))
 
 export const getModelStatus = () => apiFetch<ModelStatus>('/transcription')
 

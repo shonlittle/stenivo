@@ -112,6 +112,7 @@ class SourcePipeline:
         self._warnings: set[WarningCode] = set()
         self._reported_overruns = 0
         self._last_partial = -float("inf")
+        self._app_alert: str | None = None
 
     # ------------------------------------------------------------ commands
 
@@ -281,6 +282,16 @@ class SourcePipeline:
             self._warn("system_audio_permission", getattr(self.source, "permission_help", ""))
         else:
             self._clear("system_audio_permission")
+        alert: str | None = getattr(self.source, "app_alert", None)
+        if alert != self._app_alert:
+            self._app_alert = alert
+            self._clear("app_not_heard")
+        if alert is not None:
+            # Says more than "no system audio", so it replaces those warnings.
+            self._warn("app_not_heard", alert)
+            self._clear("no_system_audio")
+            self._clear("system_audio_lost")
+            return
         help_text: str = getattr(self.source, "routing_help", ROUTING_HELP)
         now_s = self._clock.seconds()
         if self._last_active_clock_s is None:

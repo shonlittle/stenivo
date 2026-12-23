@@ -20,6 +20,8 @@ LocalModelId = Annotated[
 ]
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 Theme = Literal["system", "light", "dark"]
+# A macOS bundle ID; it becomes an argument of the tap helper, so no leading dash.
+BundleId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._\-]{0,199}$")]
 
 
 def loopback_url(value: str) -> str:
@@ -58,6 +60,13 @@ LoopbackUrl = Annotated[str, AfterValidator(loopback_url)]
 CalendarId = Annotated[str, StringConstraints(min_length=1, max_length=300)]
 
 
+class AudioApp(BaseModel):
+    """An app whose sound can be recorded on its own (M23)."""
+
+    bundle_id: BundleId
+    name: str = Field(min_length=1, max_length=200)
+
+
 class UserSettings(BaseModel):
     """Editable settings. Field names match ``stenivo.config.Settings`` where shared."""
 
@@ -67,6 +76,8 @@ class UserSettings(BaseModel):
     mic_device_name: str | None = None
     system_device_name: str | None = None
     system_device_hint: str = "blackhole"
+    # "This Mac" (M23): the app chosen last time; None = everything
+    audio_app: AudioApp | None = None
     echo_gate_seconds: float = Field(default=0.5, ge=0, le=5)
     # Transcription
     stt_provider: Literal["local", "cloud", "fake"] = "local"

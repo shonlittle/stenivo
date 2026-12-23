@@ -167,10 +167,24 @@ export interface DeviceList {
   system_tap?: string | null
 }
 
+/** An app whose sound "This Mac" can record on its own (M23). */
+export interface AudioApp {
+  bundle_id: string
+  name: string
+}
+
+export interface AudioAppsView {
+  /** Running apps that use audio, those using the microphone first. */
+  apps: (AudioApp & { uses_microphone: boolean; playing: boolean })[]
+  error: string | null
+}
+
 export interface SourceView {
   source: SourceName
   state: string
   device_name: string | null
+  /** The only app recorded, by name (M23). */
+  app?: string | null
   warnings: { code: string; message: string }[]
 }
 
@@ -233,6 +247,8 @@ export interface ModelStatus {
 export interface StartRequest {
   mic_device?: string
   system_device?: string
+  /** "This Mac" only: a bundle ID, '' = everything, left out = last time's choice. */
+  system_app?: string
   /** In person: how many people will talk, if the user says (helps tell voices apart). */
   expected_speakers?: number
 }
@@ -482,6 +498,7 @@ export interface UserSettings {
   mic_device_name: string | null
   system_device_name: string | null
   system_device_hint: string
+  audio_app: AudioApp | null
   echo_gate_seconds: number
   stt_provider: 'local' | 'cloud' | 'fake'
   whisper_model: 'tiny' | 'base' | 'small' | 'medium' | 'large-v3'

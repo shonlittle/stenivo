@@ -322,4 +322,75 @@ describe('NewMeetingPage', () => {
       expect(await screen.findByText(/Nothing else on your calendar/)).toBeInTheDocument()
     })
   })
+
+  describe('one app (M23)', () => {
+    const TAP = { ...DEVICES, system_tap: 'This Mac', suggested_system: 'This Mac' }
+    const app = (bundle_id: string, name: string, uses_microphone = false) => ({
+      bundle_id,
+      name,
+      uses_microphone,
+      playing: false,
+    })
+    const ZOOM = { bundle_id: 'us.zoom.xos', name: 'Zoom' }
+    const APPS = {
+      apps: [app('us.zoom.xos', 'Zoom', true), app('com.google.Chrome', 'Google Chrome')],
+      error: null,
+    }
+    const setup = (audio_app: typeof ZOOM | null, apps: object = APPS) =>
+      mockApi({
+        'GET /info': APP_INFO,
+        'GET /devices': TAP,
+        'GET /devices/audio-apps': apps,
+        'GET /settings': { ...SETTINGS, values: { ...SETTINGS.values, audio_app } },
+        'GET /transcription': READY,
+        'POST /meetings': { id: 'm1' },
+        'POST /meetings/m1/session/start': { status: 'recording' },
+      })
+    const begin = async (calls: { url: string; body: unknown }[]) => {
+      await userEvent.click(screen.getByRole('button', { name: 'Start recording' }))
+      await userEvent.click(screen.getByLabelText(/participants know/i))
+      await userEvent.click(screen.getAllByRole('button', { name: 'Start recording' }).at(-1)!)
+      await screen.findByText('live page')
+      return calls.find((c) => c.url.endsWith('/session/start'))?.body as { system_app?: string }
+    }
+
+    it('records everything unless an app is picked', async () => {
+      const { calls } = setup(null)
+      renderPage()
+      const select = await screen.findByLabelText('Record sound from')
+      expect(select).toHaveValue('')
+      await within(select).findByRole('option', { name: 'Zoom (using the microphone)' })
+      await userEvent.selectOptions(select, 'com.google.Chrome')
+      expect(screen.getByText(/every tab is recorded/)).toBeInTheDocument()
+      expect((await begin(calls)).system_app).toBe('com.google.Chrome')
+    })
+
+    it('preselects last time\u2019s app and lets everything win', async () => {
+      const { calls } = setup(ZOOM)
+      renderPage()
+      const select = await screen.findByLabelText('Record sound from')
+      await waitFor(() => expect(select).toHaveValue('us.zoom.xos'))
+      await userEvent.selectOptions(select, '')
+      expect((await begin(calls)).system_app).toBe('')
+    })
+
+    it('says so when last time\u2019s app is not using audio, without forgetting it', async () => {
+      const { calls } = setup(ZOOM, { apps: [], error: null })
+      renderPage()
+      expect(await screen.findByText(/Zoom isn't using audio right now/)).toBeInTheDocument()
+      expect(screen.getByLabelText('Record sound from')).toHaveValue('')
+      expect(await begin(calls)).not.toHaveProperty('system_app')
+    })
+
+    it('is only offered with This Mac', async () => {
+      setup(null)
+      renderPage()
+      await screen.findByLabelText('Record sound from')
+      await userEvent.selectOptions(screen.getByLabelText('System audio'), 'BlackHole 2ch')
+      expect(screen.queryByLabelText('Record sound from')).not.toBeInTheDocument()
+      await userEvent.selectOptions(screen.getByLabelText('System audio'), 'This Mac')
+      await userEvent.click(screen.getByLabelText(/In person/))
+      expect(screen.queryByLabelText('Record sound from')).not.toBeInTheDocument()
+    })
+  })
 })

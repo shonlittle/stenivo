@@ -71,6 +71,12 @@ async def keep(
     return await services.sessions.keep(meeting_id, stop_asking=request.stop_asking)
 
 
+@router.post("/meetings/{meeting_id}/session/record-everything")
+async def record_everything(services: ServicesDep, meeting_id: str) -> SessionSnapshot:
+    """Record everything this Mac plays instead of one app, without stopping (M23)."""
+    return await services.sessions.record_everything(meeting_id)
+
+
 @router.post("/meetings/{meeting_id}/session/finish")
 async def finish(services: ServicesDep, meeting_id: str) -> SessionSnapshot:
     return await services.sessions.finish(meeting_id)

@@ -37,8 +37,8 @@ from stenivo.audio.engine import (
     validate_selection,
 )
 from stenivo.audio.recorder import FlacRecorder
-from stenivo.audio.sources import DeviceSource, Source, SyntheticSource
-from stenivo.audio.tap import THIS_MAC, TapHelperSource, tap_enabled
+from stenivo.audio.sources import DeviceSource, Source, SourceUnavailableError, SyntheticSource
+from stenivo.audio.tap import THIS_MAC, TapHelperSource, list_audio_apps, tap_enabled
 from stenivo.audio.types import (
     AudioEvent,
     LevelEvent,
@@ -63,7 +63,7 @@ from stenivo.domain.session import (
     TranscriptionView,
     allowed_actions,
 )
-from stenivo.domain.user_settings import UserSettings
+from stenivo.domain.user_settings import AudioApp, UserSettings
 from stenivo.llm.base import ProviderError
 from stenivo.notes.finalize import Finalizer
 from stenivo.notes.service import NotesService
@@ -107,6 +107,11 @@ TAP_UNAVAILABLE = (
     "14.4 or later and the stenivo-tap helper from scripts/setup.sh). Using BlackHole "
     "instead if it is installed; see README > System audio."
 )
+ONE_APP_NEEDS_TAP = 'Only "This Mac" can record one app\'s sound. Choose it under System audio.'
+APP_NOT_FOUND = (
+    "That app isn't using audio right now. Open it, or choose Everything on this Mac, "
+    "and start again."
+)
 FINALIZE_FAILED = "The summary couldn't be written. Your transcript and notes are saved."
 
 
@@ -122,6 +127,7 @@ class SourceFactory(Protocol):
 class _SourceLive:
     state: str = SourceState.STARTING.value
     device_name: str | None = None
+    app: str | None = None  # the only app recorded (M23)
     warnings: dict[str, str] = field(default_factory=dict[str, str])
 
 
@@ -235,6 +241,7 @@ class SessionController:
                     source=kind.value,
                     state=live.state,
                     device_name=live.device_name,
+                    app=live.app,
                     warnings=[
                         SourceWarning(code=c, message=msg) for c, msg in live.warnings.items()
                     ],
@@ -269,11 +276,14 @@ class SessionController:
             selection, device_notice = await asyncio.to_thread(
                 self._resolve_devices, mode, request, user
             )
+            app, app_notice = await self._choose_app(mode, selection, request, user)
             transcriber = await self._make_transcriber(user)
             sources = {
                 kind: self._source_factory(kind, selection.for_source(kind) or "")
                 for kind in MODE_SOURCES[mode]
             }
+            if app is not None:
+                sources[AudioSource.SYSTEM] = TapHelperSource(self._env.tap_helper, app=app)
             clock = MeetingClock(offset_ms=duration_ms)
             recorder = FlacRecorder(self._data_dir, meeting_id) if user.keep_raw_audio else None
             loop = asyncio.get_running_loop()
@@ -283,6 +293,11 @@ class SessionController:
 
             if device_notice and AudioSource.SYSTEM in live_sources:
                 live_sources[AudioSource.SYSTEM].warnings["tap_unavailable"] = device_notice
+
+            if AudioSource.SYSTEM in live_sources:
+                live_sources[AudioSource.SYSTEM].app = app.name if app else None
+                if app_notice:
+                    live_sources[AudioSource.SYSTEM].warnings["app_not_running"] = app_notice
 
             separator, voice_warning = await self._make_separator(meeting_id, mode, user, request)
             if voice_warning and AudioSource.MIC in live_sources:
@@ -348,6 +363,8 @@ class SessionController:
                 await self._store.revert_start(meeting_id, status)
                 raise SessionError(str(exc)) from exc
             self._keep_awake.hold()
+            if request.system_app is not None and selection.system == THIS_MAC:
+                await self._settings.update({"audio_app": app.model_dump() if app else None})
             active.heartbeat = asyncio.create_task(self._heartbeat(active))
             if user.end_detection:
                 scale = self._env.end_timing_scale
@@ -431,6 +448,18 @@ class SessionController:
             )
             if had_question:
                 self._publish_end_check(active)
+            return await self._publish_state(meeting_id)
+
+    async def record_everything(self, meeting_id: str) -> SessionSnapshot:
+        """Stop recording only one app's sound; the recording goes on (M23, D68)."""
+        async with self._lock:
+            active = self._require_active(meeting_id)
+            pipeline = active.engine.pipelines.get(AudioSource.SYSTEM)
+            if pipeline is not None and isinstance(pipeline.source, TapHelperSource):
+                await asyncio.to_thread(pipeline.source.record_everything)
+                live = active.sources[AudioSource.SYSTEM]
+                live.app = None
+                live.warnings.pop("app_not_heard", None)
             return await self._publish_state(meeting_id)
 
     async def check_end(self, meeting_id: str, now: float | None = None) -> None:
@@ -684,6 +713,37 @@ class SessionController:
             message = TAP_UNAVAILABLE if notice and not system else str(exc)
             raise SessionError(message) from exc
         return selection, notice
+
+    async def _choose_app(
+        self,
+        mode: RecordingMode,
+        selection: DeviceSelection,
+        request: StartRequest,
+        user: UserSettings,
+    ) -> tuple[AudioApp | None, str | None]:
+        """The only app to record (None = everything), and why last time's isn't used."""
+        if AudioSource.SYSTEM not in MODE_SOURCES[mode] or selection.system != THIS_MAC:
+            if request.system_app:
+                raise SessionError(ONE_APP_NEEDS_TAP)
+            return None, None
+        if request.system_app == "":
+            return None, None
+        remembered = user.audio_app if request.system_app is None else None
+        wanted = request.system_app or (remembered.bundle_id if remembered else None)
+        if wanted is None:
+            return None, None
+        try:
+            running = await asyncio.to_thread(list_audio_apps, self._env.tap_helper)
+        except SourceUnavailableError as exc:
+            if remembered is None:
+                raise SessionError(str(exc)) from exc
+            running = []
+        for app in running:
+            if app.bundle_id == wanted:
+                return AudioApp(bundle_id=app.bundle_id, name=app.name), None
+        if remembered is None:
+            raise SessionError(APP_NOT_FOUND)
+        return None, f"{remembered.name} isn't using audio, so everything on this Mac is recorded."
 
     def _default_source(self, kind: AudioSource, device_name: str) -> Source:
         if self._env.audio_backend == "synthetic":

@@ -10,6 +10,11 @@ macOS asks once for "System Audio Recording" permission for the app that
 started Stenivo. When it is off, macOS sends exact silence rather than an
 error; the helper reports that as ``silent_while_playing`` when another app
 is playing sound, which becomes a warning here.
+
+With ``app`` the helper records only that app and its helper processes (M23,
+D65 to D68). It says when the app is silent while another plays, or gone
+(``app_alert``); ``record_everything`` widens a running recording. Which apps
+run on this Mac is never logged.
 """
 
 from __future__ import annotations
@@ -29,11 +34,13 @@ from typing import IO
 
 import numpy as np
 import numpy.typing as npt
+from pydantic import BaseModel, ValidationError
 
 from stenivo.audio.sources import SourceUnavailableError
 from stenivo.audio.types import SAMPLE_RATE, Chunk
 from stenivo.config import Settings
 from stenivo.domain.enums import AudioSource
+from stenivo.domain.user_settings import AudioApp
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +49,8 @@ THIS_MAC = "This Mac"
 MIN_MACOS = (14, 4)
 CHUNK_SECONDS = 0.064
 READY_TIMEOUT_SECONDS = 5.0
+LIST_TIMEOUT_SECONDS = 5.0
+RECORD_EVERYTHING = b"record_everything\n"
 
 PERMISSION_HELP = (
     "Stenivo hears only silence from this Mac while another app plays sound. Allow "
@@ -78,6 +87,32 @@ def tap_enabled(settings: Settings) -> bool:
     )
 
 
+class RunningAudioApp(AudioApp):
+    """A running app that uses audio, as the helper lists it."""
+
+    uses_microphone: bool = False
+    playing: bool = False
+
+
+class _AppList(BaseModel):
+    apps: list[RunningAudioApp]
+
+
+def list_audio_apps(helper: Path) -> list[RunningAudioApp]:
+    """Apps whose sound can be recorded alone, likely call apps first."""
+    try:
+        done = subprocess.run(  # noqa: S603 - our own helper, fixed arguments
+            [str(helper), "--list-apps", "--exclude-pid", str(os.getpid())],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=LIST_TIMEOUT_SECONDS,
+            check=True,
+        )
+        return _AppList.model_validate_json(done.stdout).apps
+    except (OSError, subprocess.SubprocessError, ValidationError) as exc:
+        raise SourceUnavailableError("Stenivo can't list the apps that use audio.") from exc
+
+
 Spawn = Callable[[Sequence[str]], "subprocess.Popen[bytes]"]
 
 
@@ -102,13 +137,15 @@ class TapHelperSource:
         *,
         queue_seconds: float = 30.0,
         exclude_pids: Sequence[int] | None = None,
+        app: AudioApp | None = None,
         spawn: Spawn = _spawn,
         time_fn: Callable[[], float] = time.monotonic,
         ready_timeout: float = READY_TIMEOUT_SECONDS,
     ) -> None:
         self.kind = kind
-        self.routing_help = ROUTING_HELP
         self.permission_help = PERMISSION_HELP
+        #: The only app recorded, or None for everything this Mac plays.
+        self.app = app
         self._helper = helper
         self._exclude = list(exclude_pids) if exclude_pids is not None else [os.getpid()]
         self._spawn = spawn
@@ -125,12 +162,25 @@ class TapHelperSource:
         self._overruns = 0
         #: True while macOS sends silence although another app plays sound.
         self.permission_suspect = False
+        #: What to tell the user while the chosen app is silent or gone.
+        self.app_alert: str | None = None
 
     # ------------------------------------------------------------ Source
 
     @property
     def device_name(self) -> str | None:
         return THIS_MAC
+
+    @property
+    def routing_help(self) -> str:
+        """What to check when no sound arrives."""
+        if self.app is None:
+            return ROUTING_HELP
+        name = self.app.name
+        return (
+            f"Only {name} is being recorded. Check that the call is in {name} and isn't "
+            "muted, or choose Record everything."
+        )
 
     @property
     def output_device(self) -> str | None:
@@ -147,6 +197,9 @@ class TapHelperSource:
         argv = [str(self._helper)]
         for pid in self._exclude:
             argv += ["--exclude-pid", str(pid)]
+        if self.app is not None:
+            argv += ["--app", self.app.bundle_id]
+        self.app_alert = None
         self._ready.clear()
         self._error = None
         try:
@@ -191,6 +244,20 @@ class TapHelperSource:
     def restart(self) -> None:
         self._terminate()
         self.start()
+
+    def record_everything(self) -> None:
+        """Stop recording only one app, without interrupting the stream."""
+        if self.app is None:
+            return
+        self.app = None  # also what a restart uses from now on
+        self.app_alert = None
+        process = self._process
+        if process is not None and process.stdin is not None:
+            # A helper that just died is restarted by the pipeline, for everything.
+            with contextlib.suppress(OSError, ValueError):
+                process.stdin.write(RECORD_EVERYTHING)
+                process.stdin.flush()
+        logger.info("System audio tap records everything")
 
     # ------------------------------------------------------------ helper I/O
 
@@ -263,9 +330,26 @@ class TapHelperSource:
             logger.warning("System audio tap hears silence while sound plays")
         elif event == "hearing":
             self.permission_suspect = False
+        elif event in ("app_silent_while_playing", "app_gone", "app_heard"):
+            self._on_app(event)
         elif event == "error":
             code = status.get("code")
             message = status.get("message")
             logger.warning("System audio tap error", extra={"code": code})
             self._error = f"System audio capture failed: {message}"
             self._ready.set()
+
+    def _on_app(self, event: str) -> None:
+        app = self.app
+        if app is None or event == "app_heard":
+            self.app_alert = None
+        elif event == "app_gone":
+            self.app_alert = (
+                f"{app.name} has quit or stopped using audio. If the call goes on in "
+                "another app, choose Record everything."
+            )
+        else:
+            self.app_alert = (
+                f"Not hearing {app.name}. Another app is playing sound. If the call is "
+                "there, choose Record everything."
+            )

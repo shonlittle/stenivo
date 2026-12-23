@@ -8,17 +8,18 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import select
 
-from stenivo.api.routes.devices import get_devices
+from stenivo.api.routes.devices import get_audio_apps, get_devices
 from stenivo.audio import tap
 from stenivo.audio.tap import THIS_MAC
 from stenivo.config import Settings
-from stenivo.domain.session import StartRequest
+from stenivo.domain.session import SessionSnapshot, SourceView, SourceWarning, StartRequest
 from stenivo.llm.fake import DemoLLMProvider
 from stenivo.secrets import MemorySecretStore
 from stenivo.services import Overrides, Services
-from stenivo.session.controller import TAP_UNAVAILABLE
+from stenivo.session.controller import TAP_UNAVAILABLE, SessionError
 from stenivo.storage import models as m
 from stenivo.transcription.fake import FakeTranscriber
 from tests.audio_fakes import FakeBackend, standard_devices
@@ -121,3 +122,96 @@ async def test_tap_can_be_turned_off(make_services: Callable[..., Any]) -> None:
         await svc.sessions.wait_finalized(meeting_id)
     finally:
         await svc.stop()
+
+
+# ------------------------------------------------------------ one app (M23)
+
+
+def system_source(snapshot: SessionSnapshot) -> SourceView:
+    return next(s for s in snapshot.sources if s.source == "system")
+
+
+async def end(svc: Services, meeting_id: str) -> None:
+    await svc.sessions.stop(meeting_id)
+    await svc.sessions.wait_finalized(meeting_id)
+
+
+async def test_records_one_app_warns_and_widens_without_stopping(
+    svc: Services, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STENIVO_FAKE_TAP_MODE", "app_silent")
+    meeting_id = await new_meeting(svc)
+    snapshot = await svc.sessions.start(meeting_id, StartRequest(system_app="us.zoom.xos"))
+    assert system_source(snapshot).app == "Zoom"
+
+    warnings: list[SourceWarning] = []
+    for _ in range(50):
+        warnings = system_source(await svc.sessions.snapshot(meeting_id)).warnings
+        if warnings:
+            break
+        await asyncio.sleep(0.1)
+    assert [w.code for w in warnings] == ["app_not_heard"]
+    assert await system_lines(svc, meeting_id) == 0
+
+    snapshot = await svc.sessions.record_everything(meeting_id)
+    assert snapshot.status.value == "recording"
+    assert system_source(snapshot).app is None
+    assert system_source(snapshot).warnings == []
+    for _ in range(100):
+        if await system_lines(svc, meeting_id):
+            break
+        await asyncio.sleep(0.1)
+    else:
+        raise AssertionError("no transcript line after recording everything")
+    await svc.sessions.record_everything(meeting_id)  # again: nothing to do
+    # Widening one recording doesn't change what next time starts with.
+    app = (await svc.settings.get()).values.audio_app
+    assert app is not None
+    assert app.name == "Zoom"
+    await end(svc, meeting_id)
+
+
+async def test_last_choice_is_used_only_while_that_app_uses_audio(
+    svc: Services, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await svc.settings.update({"audio_app": {"bundle_id": "us.zoom.xos", "name": "Zoom"}})
+    first = await new_meeting(svc)
+    assert system_source(await svc.sessions.start(first, StartRequest())).app == "Zoom"
+    await end(svc, first)
+
+    monkeypatch.setenv("STENIVO_FAKE_TAP_APPS", "[]")
+    second = await new_meeting(svc)
+    source = system_source(await svc.sessions.start(second, StartRequest()))
+    assert source.app is None
+    assert [w.code for w in source.warnings] == ["app_not_running"]
+    assert "Zoom isn't using audio" in source.warnings[0].message
+    await end(svc, second)
+    assert (await svc.settings.get()).values.audio_app is not None  # still remembered
+
+    third = await new_meeting(svc)
+    source = system_source(await svc.sessions.start(third, StartRequest(system_app="")))
+    assert (source.app, source.warnings) == (None, [])
+    await end(svc, third)
+    assert (await svc.settings.get()).values.audio_app is None  # everything, by choice
+
+
+async def test_choosing_an_app_that_is_not_there_does_not_start(svc: Services) -> None:
+    meeting_id = await new_meeting(svc)
+    with pytest.raises(SessionError, match="isn't using audio right now"):
+        await svc.sessions.start(meeting_id, StartRequest(system_app="com.example.gone"))
+    with pytest.raises(SessionError, match='Only "This Mac"'):
+        await svc.sessions.start(
+            meeting_id, StartRequest(system_device="BlackHole 2ch", system_app="us.zoom.xos")
+        )
+    assert svc.sessions.active_meeting_id is None
+    with pytest.raises(ValidationError):
+        StartRequest(system_app="--check")
+
+
+async def test_audio_apps_route(svc: Services, monkeypatch: pytest.MonkeyPatch) -> None:
+    view = await get_audio_apps(svc)
+    assert [a.name for a in view.apps] == ["Zoom", "Music"]
+    monkeypatch.setenv("STENIVO_FAKE_TAP_APPS", "{}")
+    assert (await get_audio_apps(svc)).error
+    monkeypatch.setattr(tap, "macos_supports_tap", lambda release=None: False)
+    assert (await get_audio_apps(svc)).apps == []

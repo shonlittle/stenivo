@@ -61,6 +61,7 @@ export const SETTINGS = {
     mic_device_name: null,
     system_device_name: null,
     system_device_hint: 'blackhole',
+    audio_app: null as { bundle_id: string; name: string } | null,
     echo_gate_seconds: 0.5,
     stt_provider: 'local',
     whisper_model: 'base',
