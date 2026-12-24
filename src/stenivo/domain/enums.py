@@ -16,11 +16,17 @@ class MeetingStatus(StrEnum):
     COMPLETED = "completed"
     NEEDS_ATTENTION = "needs_attention"
     INTERRUPTED = "interrupted"
+    IMPORTING = "importing"  # a recording made elsewhere is being transcribed (M24)
 
 
-#: Statuses in which a meeting owns live audio resources.
+#: Statuses in which a meeting is still being heard or written.
 ACTIVE_STATUSES = frozenset(
-    {MeetingStatus.RECORDING, MeetingStatus.PAUSED, MeetingStatus.FINALIZING}
+    {
+        MeetingStatus.RECORDING,
+        MeetingStatus.PAUSED,
+        MeetingStatus.FINALIZING,
+        MeetingStatus.IMPORTING,
+    }
 )
 
 
@@ -28,6 +34,7 @@ class RecordingMode(StrEnum):
     VIRTUAL = "virtual"  # microphone + system audio
     IN_PERSON = "in_person"  # microphone
     SYSTEM_ONLY = "system_only"  # system audio (webinars, lectures)
+    IMPORTED = "imported"  # a file: one mixed track (M24); never recorded live
 
 
 class MeetingType(StrEnum):

@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 
 import { AudioAppSelect } from '../components/AudioAppSelect'
 import { ConsentDialog } from '../components/ConsentDialog'
@@ -166,7 +166,13 @@ export function NewMeetingPage() {
   return (
     <section className="mx-auto max-w-xl">
       <h1 className="text-xl font-semibold tracking-tight">New meeting</h1>
-      <p className="mt-1 text-sm text-muted">Nothing is recorded until you press Start.</p>
+      <p className="mt-1 text-sm text-muted">
+        Nothing is recorded until you press Start.{' '}
+        <Link to="/meetings/import" className="text-accent underline-offset-2 hover:underline">
+          Import a recording
+        </Link>{' '}
+        instead if you already have a file.
+      </p>
 
       <UpcomingEvents
         enabled={settings.data?.values.calendar_enabled ?? false}

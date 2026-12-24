@@ -5,7 +5,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Response, status
 
 from stenivo.api.deps import ServicesDep
+from stenivo.domain.enums import MeetingStatus
 from stenivo.domain.notes import NoteCreate, NoteItemView, NotePatch, NotesStatus, NotesView
+from stenivo.storage.errors import ConflictError
 
 router = APIRouter(prefix="/api/meetings/{meeting_id}/notes", tags=["notes"])
 
@@ -18,7 +20,9 @@ async def get_notes(services: ServicesDep, meeting_id: str) -> NotesView:
 
 @router.post("/refresh", status_code=status.HTTP_202_ACCEPTED)
 async def refresh_notes(services: ServicesDep, meeting_id: str) -> NotesStatus:
-    await services.meetings.get(meeting_id)
+    meeting = await services.meetings.get(meeting_id)
+    if meeting.status is MeetingStatus.IMPORTING:  # one pass at the end, speakers settled (D72)
+        raise ConflictError("Notes are written once the recording is imported.")
     return await services.notes.refresh(meeting_id)
 
 

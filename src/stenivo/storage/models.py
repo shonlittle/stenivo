@@ -401,6 +401,22 @@ class AudioFile(Base):
     expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True, index=True)
 
 
+class Import(Base):
+    """A file being imported (M24); gone once its transcript is done."""
+
+    __tablename__ = "imports"
+
+    meeting_id: Mapped[str] = mapped_column(_meeting_fk(), primary_key=True)
+    path: Mapped[str] = mapped_column(Text)  # Stenivo's copy, relative to the data directory
+    duration_ms: Mapped[int] = mapped_column(Integer)
+    # Everything before this is transcribed and saved: where to continue.
+    position_ms: Mapped[int] = mapped_column(Integer, default=0)
+    gain: Mapped[float] = mapped_column(Float)
+    silence_rms: Mapped[float] = mapped_column(Float)
+    expected_speakers: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
 class LlmCall(Base):
     """Usage ledger for cost visibility. Never stores prompt or response content."""
 

@@ -23,6 +23,7 @@ from stenivo.api.routes import (
     devices,
     export,
     followup,
+    imports,
     library_chat,
     llm,
     meetings,
@@ -46,6 +47,7 @@ from stenivo.config import Settings, ensure_data_dirs
 from stenivo.domain.session import InvalidTransitionError
 from stenivo.secrets import SecretStore, SecretStoreError
 from stenivo.services import Overrides, Services
+from stenivo.session.importer import UploadError
 from stenivo.storage.errors import ConflictError, InvalidReferenceError, NotFoundError
 
 logger = logging.getLogger(__name__)
@@ -125,6 +127,7 @@ def create_app(
         devices.router,
         transcription.router,
         session.router,
+        imports.router,
         notes.router,
         action_items.router,
         chat.router,
@@ -157,6 +160,8 @@ def _install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(InvalidTransitionError, handler(409))
     app.add_exception_handler(InvalidReferenceError, handler(422))
     app.add_exception_handler(SecretStoreError, handler(503))
+
+    app.add_exception_handler(UploadError, handler(422))
 
     async def chat_error(_: Request, exc: Exception) -> Response:
         if not isinstance(exc, ChatError):  # pragma: no cover - registered for ChatError only

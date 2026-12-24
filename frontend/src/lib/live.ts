@@ -8,6 +8,7 @@
 
 import type {
   EndCheck,
+  ImportView,
   NotesStatus,
   NotesView,
   SessionSnapshot,
@@ -97,6 +98,7 @@ export type LiveEvent =
   | { type: 'session.end_check'; seq: number; active: boolean; check: EndCheck | null }
   /** Speaker labels settled at the end of an in-person meeting: re-read the transcript. */
   | { type: 'transcript.relabelled'; seq: number }
+  | { type: 'import.progress'; seq: number; progress: ImportView }
   | { type: 'resync' }
 
 export const GAP_TEXT = '[Transcription unavailable for this part]'
@@ -266,6 +268,10 @@ export function reduceLive(state: LiveState, event: LiveEvent, now: number): Liv
       return { ...next, notes: event.notes, notesStatus: event.notes.status }
     case 'notes.status':
       return { ...next, notesStatus: event.status }
+    case 'import.progress':
+      return next.snapshot
+        ? { ...next, snapshot: { ...next.snapshot, importing: event.progress } }
+        : next
     case 'session.end_check':
       return { ...next, endCheck: event.active ? event.check : null, endCheckAt: now }
   }

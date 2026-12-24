@@ -139,7 +139,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", help="Whisper model size (default from settings)")
     parser.add_argument("--file", type=Path, help="replay an audio file instead of devices")
     parser.add_argument(
-        "--mode", choices=[m.value for m in RecordingMode], default=RecordingMode.VIRTUAL.value
+        "--mode",
+        choices=[m.value for m in RecordingMode if m is not RecordingMode.IMPORTED],
+        default=RecordingMode.VIRTUAL.value,
     )
     parser.add_argument("--mic")
     parser.add_argument("--system")

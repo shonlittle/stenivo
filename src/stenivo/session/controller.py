@@ -48,6 +48,7 @@ from stenivo.audio.types import (
 )
 from stenivo.config import Settings
 from stenivo.domain.enums import AudioSource, MeetingStatus, RecordingMode
+from stenivo.domain.imports import ImportView
 from stenivo.domain.meeting_end import (
     FAREWELL_SILENCE_SECONDS,
     FAREWELL_WINDOW_SECONDS,
@@ -97,6 +98,7 @@ _CANNOT_START = {
     MeetingStatus.FINALIZING: "This meeting has ended and its summary is being written.",
     MeetingStatus.COMPLETED: "This meeting has ended. Start a new meeting to record again.",
     MeetingStatus.NEEDS_ATTENTION: "This meeting has ended. Use Retry summary to finish it.",
+    MeetingStatus.IMPORTING: "This recording is being imported.",
 }
 NO_VOICE_MODEL = (
     "Voices aren't being told apart: the voice model isn't downloaded. "
@@ -208,6 +210,7 @@ class SessionController:
         self._lock = asyncio.Lock()
         self._finalizing: dict[str, asyncio.Task[None]] = {}
         self._attention: dict[str, str] = {}  # why a meeting needs attention (this run)
+        self._imports: dict[str, ImportView] = {}  # progress, from ImportService (M24)
 
     # ------------------------------------------------------------- queries
 
@@ -225,8 +228,9 @@ class SessionController:
                 mode=mode,
                 live=False,
                 elapsed_ms=duration_ms,
-                allowed_actions=allowed_actions(status),
+                allowed_actions=allowed_actions(status, mode),
                 attention=self._attention_for(meeting_id, status),
+                importing=self._imports.get(meeting_id),
                 seq=self._hub.seq,
             )
         return SessionSnapshot(
@@ -268,7 +272,10 @@ class SessionController:
                     return await self.snapshot(meeting_id)
                 raise SessionError("Another meeting is already recording. Stop it first.")
             status, mode_value, duration_ms = await self._store.status(meeting_id)
-            if status not in (MeetingStatus.DRAFT, MeetingStatus.INTERRUPTED):
+            if (
+                status not in (MeetingStatus.DRAFT, MeetingStatus.INTERRUPTED)
+                or mode_value == RecordingMode.IMPORTED
+            ):
                 raise SessionError(_CANNOT_START.get(status, "This meeting can't be recorded now."))
             mode = RecordingMode(mode_value)
             user = (await self._settings.get()).values
@@ -277,7 +284,7 @@ class SessionController:
                 self._resolve_devices, mode, request, user
             )
             app, app_notice = await self._choose_app(mode, selection, request, user)
-            transcriber = await self._make_transcriber(user)
+            transcriber = await self.make_transcriber(user)
             sources = {
                 kind: self._source_factory(kind, selection.for_source(kind) or "")
                 for kind in MODE_SOURCES[mode]
@@ -502,6 +509,34 @@ class SessionController:
             self._launch_finalize(meeting_id)
             return await self._publish_state(meeting_id)
 
+    # ------------------------------------------------------------- imports
+
+    async def begin_import(self, meeting_id: str, recorded_at: datetime, duration_ms: int) -> None:
+        async with self._lock:
+            await self._store.transition(meeting_id, "import", duration_ms=duration_ms)
+            await self._store.mark_started(meeting_id, recorded_at)
+
+    async def finish_import(self, meeting_id: str) -> None:
+        """The file is transcribed: write the notes and summary as after a recording."""
+        async with self._lock:
+            await self._store.transition(meeting_id, "imported")
+            self._imports.pop(meeting_id, None)
+            self._launch_finalize(meeting_id)
+            await self._publish_state(meeting_id)
+
+    async def discard_import(self, meeting_id: str) -> None:
+        async with self._lock:
+            await self._store.transition(meeting_id, "discard")
+
+    def set_import(self, meeting_id: str, view: ImportView | None) -> None:
+        if view is None:
+            self._imports.pop(meeting_id, None)
+            return
+        self._imports[meeting_id] = view
+        self._hub.publish(
+            meeting_id, {"type": "import.progress", "progress": view.model_dump(mode="json")}
+        )
+
     async def wait_finalized(self, meeting_id: str) -> SessionSnapshot:
         """Wait for background post-meeting processing (tests, tools)."""
         task = self._finalizing.get(meeting_id)
@@ -543,7 +578,10 @@ class SessionController:
         """Last notes pass, then consolidation and the summary. Never raises."""
         started = time.monotonic()
         try:
-            await self._stop_notes(meeting_id, flush=True)
+            # A live meeting has a stretch its running notes haven't seen. An import has
+            # no running notes: the finalizer reads the whole transcript once (M24).
+            _, mode, _ = await self._store.status(meeting_id)
+            await self._stop_notes(meeting_id, flush=mode != RecordingMode.IMPORTED)
             if self._finalizer is not None:
                 await self._finalizer.run(meeting_id)
         except asyncio.CancelledError:
@@ -574,7 +612,7 @@ class SessionController:
     async def _end_finalize(self, meeting_id: str, *, failed: str | None) -> None:
         try:
             if failed is None:
-                await self._store.transition(meeting_id, "complete", ended_at=datetime.now(UTC))
+                await self._store.complete(meeting_id)
             else:
                 self._attention[meeting_id] = failed
                 await self._store.transition(meeting_id, "fail")
@@ -603,7 +641,8 @@ class SessionController:
         try:
             await asyncio.to_thread(active.engine.stop)
             await active.transcription.drain()
-            await self._settle_speakers(active)
+            if active.transcription.speakers is not None:
+                await self.settle_speakers(active.meeting_id, active.transcription.speakers)
             if active.paused_since is not None:
                 active.paused_ms += round((time.monotonic() - active.paused_since) * 1000)
             now = datetime.now(UTC)
@@ -625,49 +664,53 @@ class SessionController:
         """Voice separation for in-person meetings; a warning when it can't run."""
         if mode is not RecordingMode.IN_PERSON or not user.voice_separation:
             return None, None
+        # A resumed meeting keeps its earlier labels; new voices number on from them.
+        heard = await self._transcripts.speaker_labels(meeting_id, AudioSource.MIC.value)
+        numbers = [int(n) for label in heard if (n := label.removeprefix("Speaker ")).isdigit()]
+        return await self.make_separator(
+            user, expected=request.expected_speakers, first_index=max(numbers, default=0)
+        )
+
+    async def make_separator(
+        self, user: UserSettings, *, expected: int | None, first_index: int = 0
+    ) -> tuple[SpeakerSeparator | None, str | None]:
+        if not user.voice_separation:
+            return None, None
         if self._env.speaker_embedder == "fake":
             embedder = ToneEmbedder()
         elif self._voices is not None and await asyncio.to_thread(self._voices.load_if_downloaded):
             embedder = self._voices.embedder()
         else:
             return None, NO_VOICE_MODEL
-        # A resumed meeting keeps its earlier labels; new voices number on from them.
-        heard = await self._transcripts.speaker_labels(meeting_id, AudioSource.MIC.value)
-        numbers = [int(n) for label in heard if (n := label.removeprefix("Speaker ")).isdigit()]
         return (
             SpeakerSeparator(
                 embedder,
                 threshold=self._env.speaker_threshold,
-                max_speakers=request.expected_speakers,
-                first_index=max(numbers, default=0),
+                max_speakers=expected,
+                first_index=first_index,
             ),
             None,
         )
 
-    async def _settle_speakers(self, active: _Active) -> None:
+    async def settle_speakers(self, meeting_id: str, separator: SpeakerSeparator) -> None:
         """Re-cluster with the whole meeting heard, then drop the voiceprints (D11)."""
-        separator = active.transcription.speakers
-        if separator is None:
-            return
         try:
             labels = await asyncio.to_thread(separator.final_labels)
-            changed = await self._transcripts.relabel(
-                active.meeting_id, AudioSource.MIC.value, labels
-            )
+            changed = await self._transcripts.relabel(meeting_id, AudioSource.MIC.value, labels)
             logger.info(
                 "Speakers settled",
                 extra={
-                    "meeting_id": active.meeting_id,
+                    "meeting_id": meeting_id,
                     "speakers": len(set(labels.values())),
                     "relabelled": changed,
                 },
             )
             if changed:
-                self._hub.publish(active.meeting_id, {"type": "transcript.relabelled"})
+                self._hub.publish(meeting_id, {"type": "transcript.relabelled"})
         except Exception as exc:  # the live labels stay; nothing is lost
             logger.warning(
                 "Settling speakers failed",
-                extra={"meeting_id": active.meeting_id, "error": type(exc).__name__},
+                extra={"meeting_id": meeting_id, "error": type(exc).__name__},
             )
         finally:
             separator.forget()
@@ -758,7 +801,7 @@ class SessionController:
             return TapHelperSource(self._env.tap_helper)
         return DeviceSource(self._backend, kind, device_name)
 
-    async def _make_transcriber(self, user: UserSettings) -> Transcriber:
+    async def make_transcriber(self, user: UserSettings) -> Transcriber:
         if self._transcriber_factory is not None:
             return self._transcriber_factory(user)
         if user.stt_provider == "fake":

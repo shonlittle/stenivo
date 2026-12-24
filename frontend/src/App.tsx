@@ -4,6 +4,7 @@ import { AppShell } from './components/AppShell'
 import { ActionItemsPage } from './pages/ActionItemsPage'
 import { AskPage } from './pages/AskPage'
 import { HistoryPage } from './pages/HistoryPage'
+import { ImportPage } from './pages/ImportPage'
 import { MeetingPage } from './pages/MeetingPage'
 import { NewMeetingPage } from './pages/NewMeetingPage'
 import { Placeholder } from './pages/Placeholder'
@@ -18,6 +19,7 @@ export function App() {
       <Route element={<AppShell />}>
         <Route index element={<Navigate to="/meetings/new" replace />} />
         <Route path="meetings/new" element={<NewMeetingPage />} />
+        <Route path="meetings/import" element={<ImportPage />} />
         <Route path="meetings/:id/live" element={<MeetingPage />} />
         <Route path="meetings/:id" element={<MeetingPage />} />
         <Route path="meetings" element={<HistoryPage />} />

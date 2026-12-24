@@ -11,6 +11,7 @@ import { ConsentDialog } from '../components/ConsentDialog'
 import { EndCheckBanner } from '../components/EndCheckBanner'
 import { ExportMenu } from '../components/ExportMenu'
 import { FollowupPanel } from '../components/FollowupPanel'
+import { ImportBanner } from '../components/ImportBanner'
 import { LevelMeter } from '../components/LevelMeter'
 import { ManualNotes } from '../components/ManualNotes'
 import { OneAppBanner } from '../components/OneAppBanner'
@@ -23,6 +24,7 @@ import { useLiveMeeting } from '../hooks/useLiveMeeting'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useNow } from '../hooks/useNow'
 import { formatDateTime, formatDuration, formatTime } from '../lib/format'
+import { cancelImport, retryImport } from '../lib/imports'
 import { elapsedMs, endCountdown, formatClock } from '../lib/live'
 import {
   deleteMeeting,
@@ -112,6 +114,7 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
   const narrow = useMediaQuery('(max-width: 720px)')
   const [highlight, setHighlight] = useState<{ id: number } | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [confirmCancel, setConfirmCancel] = useState(false)
   // The headings come from the meeting's template (its frozen copy once recording started).
   const template = useQuery({
     queryKey: ['meeting-template', meeting.id, meeting.template_id, meeting.template_locked],
@@ -208,16 +211,30 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
     setHighlight({ id: linked })
   }
 
-  const remove = async () => {
+  const retry = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await retryImport(meeting.id)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** ``cancelImport`` deletes the meeting too: half a transcript helps nobody. */
+  const remove = async (how: (id: string) => Promise<unknown>) => {
     setBusy(true)
     try {
-      await deleteMeeting(meeting.id)
+      await how(meeting.id)
       client.removeQueries({ queryKey: ['meeting', meeting.id] })
       void client.invalidateQueries({ queryKey: ['meetings'] })
       void navigate('/meetings')
     } catch (e) {
       setError((e as Error).message)
       setConfirmDelete(false)
+      setConfirmCancel(false)
       setBusy(false)
     }
   }
@@ -249,7 +266,11 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
       interims={state.interims}
       highlight={highlight}
       emptyHint={
-        recording ? 'Listening… text appears a moment after people speak.' : 'No transcript yet.'
+        recording
+          ? 'Listening… text appears a moment after people speak.'
+          : status === 'importing'
+            ? 'The transcript fills in as the recording is read.'
+            : 'No transcript yet.'
       }
     />
   )
@@ -261,6 +282,7 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
       notes={state.notes}
       status={state.notesStatus}
       live={Boolean(snapshot?.live)}
+      importing={status === 'importing'}
       segmentStart={segmentStart}
       onJump={jump}
       onRefresh={onRefresh}
@@ -348,9 +370,17 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
         )}
         {status === 'interrupted' && (
           <Banner tone="warning">
-            This meeting was interrupted. Its transcript so far is saved — resume recording or
-            finish the meeting.
+            This meeting was interrupted. Its transcript so far is saved —{' '}
+            {meeting.mode === 'imported' ? '' : 'resume recording or '}finish the meeting.
           </Banner>
+        )}
+        {status === 'importing' && (
+          <ImportBanner
+            progress={snapshot?.importing ?? null}
+            busy={busy}
+            onCancel={() => setConfirmCancel(true)}
+            onRetry={() => void retry()}
+          />
         )}
         {status === 'finalizing' && (
           <Banner tone="info" icon={<Loader2 aria-hidden className="size-4 animate-spin" />}>
@@ -441,12 +471,26 @@ function Meeting({ meeting }: { meeting: MeetingDetail }) {
         confirmLabel="Delete"
         danger
         busy={busy}
-        onConfirm={() => void remove()}
+        onConfirm={() => void remove(deleteMeeting)}
         onCancel={() => setConfirmDelete(false)}
       >
         <p>
           Its transcript, notes, summary and any recorded audio are deleted from this Mac. This
           cannot be undone.
+        </p>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={confirmCancel}
+        title="Cancel this import?"
+        confirmLabel="Cancel import"
+        danger
+        busy={busy}
+        onConfirm={() => void remove(cancelImport)}
+        onCancel={() => setConfirmCancel(false)}
+      >
+        <p>
+          The meeting and what was transcribed so far are deleted. Your own file is not touched.
         </p>
       </ConfirmDialog>
 
@@ -524,7 +568,7 @@ function Details({ meeting, status }: { meeting: MeetingDetail; status: MeetingS
           string,
         ][])
       : []),
-    ['Created', formatDateTime(meeting.created_at)],
+    [meeting.mode === 'imported' ? 'Imported' : 'Created', formatDateTime(meeting.created_at)],
     ['Started', meeting.started_at ? formatDateTime(meeting.started_at) : '—'],
     ['Ended', meeting.ended_at ? formatDateTime(meeting.ended_at) : '—'],
     ['Duration', formatDuration(meeting.duration_ms)],

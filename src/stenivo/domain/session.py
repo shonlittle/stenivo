@@ -7,9 +7,22 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from stenivo.domain.enums import MeetingStatus as S
+from stenivo.domain.enums import RecordingMode
+from stenivo.domain.imports import ImportView
 from stenivo.domain.user_settings import BundleId
 
-Action = Literal["start", "pause", "resume", "stop", "finish", "complete", "fail"]
+Action = Literal[
+    "start",
+    "pause",
+    "resume",
+    "stop",
+    "finish",
+    "complete",
+    "fail",
+    "import",
+    "imported",
+    "discard",
+]
 
 #: (current status, action) -> next status. Anything else is refused.
 TRANSITIONS: dict[tuple[S, Action], S] = {
@@ -23,6 +36,9 @@ TRANSITIONS: dict[tuple[S, Action], S] = {
     (S.NEEDS_ATTENTION, "finish"): S.FINALIZING,  # retry finalization
     (S.FINALIZING, "complete"): S.COMPLETED,
     (S.FINALIZING, "fail"): S.NEEDS_ATTENTION,
+    (S.DRAFT, "import"): S.IMPORTING,
+    (S.IMPORTING, "imported"): S.FINALIZING,
+    (S.IMPORTING, "discard"): S.DRAFT,  # cancelled: deleted right after
 }
 
 ACTION_LABELS: dict[Action, str] = {
@@ -33,6 +49,9 @@ ACTION_LABELS: dict[Action, str] = {
     "finish": "finish",
     "complete": "complete",
     "fail": "fail",
+    "import": "import",
+    "imported": "finish importing",
+    "discard": "cancel importing",
 }
 
 
@@ -50,16 +69,19 @@ def next_status(status: S, action: Action) -> S:
         raise InvalidTransitionError(status, action) from None
 
 
-#: Transitions the app makes itself when post-meeting processing ends.
-INTERNAL_ACTIONS: frozenset[Action] = frozenset({"complete", "fail"})
+#: Transitions the app makes itself: post-meeting processing and imports.
+INTERNAL_ACTIONS: frozenset[Action] = frozenset(
+    {"complete", "fail", "import", "imported", "discard"}
+)
 
 
-def allowed_actions(status: S) -> list[Action]:
+def allowed_actions(status: S, mode: str | None = None) -> list[Action]:
     """What the user can do next (internal transitions are left out)."""
+    never = {"start"} if mode == RecordingMode.IMPORTED else set[Action]()
     return [
         action
         for (current, action) in TRANSITIONS
-        if current is status and action not in INTERNAL_ACTIONS
+        if current is status and action not in INTERNAL_ACTIONS and action not in never
     ]
 
 
@@ -129,5 +151,8 @@ class SessionSnapshot(BaseModel):
     end_check: EndCheckView | None = None
     end_detection: bool = Field(
         default=False, description="This recording asks when the meeting seems over"
+    )
+    importing: ImportView | None = Field(
+        default=None, description="How far the import is (status importing, M24)"
     )
     seq: int = 0

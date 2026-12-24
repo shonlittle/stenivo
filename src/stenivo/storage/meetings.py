@@ -12,7 +12,14 @@ from sqlalchemy import Float, String, delete, func, literal, or_, select, text, 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
 
-from stenivo.domain.enums import MeetingStatus, MeetingType, NoteKind, SummaryKind
+from stenivo.domain.enums import (
+    ACTIVE_STATUSES,
+    MeetingStatus,
+    MeetingType,
+    NoteKind,
+    RecordingMode,
+    SummaryKind,
+)
 from stenivo.domain.meeting import (
     MeetingCounts,
     MeetingCreate,
@@ -69,7 +76,9 @@ class MeetingRepository:
 
     # ---------------------------------------------------------------- create
 
-    async def create(self, data: MeetingCreate, *, default_template_id: str) -> MeetingDetail:
+    async def create(
+        self, data: MeetingCreate, *, default_template_id: str, imported: bool = False
+    ) -> MeetingDetail:
         now = datetime.now(UTC)
         async with self._db.session() as session, session.begin():
             if data.template_id is not None:
@@ -83,7 +92,7 @@ class MeetingRepository:
                 id=str(uuid.uuid4()),
                 title=data.title or default_title(now),
                 meeting_type=data.meeting_type,
-                mode=data.mode,
+                mode=RecordingMode.IMPORTED if imported else data.mode,
                 status=MeetingStatus.DRAFT,
                 template_id=template_id,
                 language=data.language,
@@ -384,11 +393,7 @@ class MeetingRepository:
             raise InvalidReferenceError("Choose two different speakers to merge.")
         async with self._db.session() as session, session.begin():
             meeting = await _load(session, meeting_id)
-            if meeting.status in (
-                MeetingStatus.RECORDING,
-                MeetingStatus.PAUSED,
-                MeetingStatus.FINALIZING,
-            ):
+            if meeting.status in ACTIVE_STATUSES:
                 raise ConflictError(
                     "Merge speakers once the meeting has stopped and been summarised."
                 )
@@ -440,6 +445,8 @@ class MeetingRepository:
             meeting = await _load(session, meeting_id)
             if meeting.status in (MeetingStatus.RECORDING, MeetingStatus.PAUSED):
                 raise ConflictError("Stop recording before deleting this meeting.")
+            if meeting.status == MeetingStatus.IMPORTING:
+                raise ConflictError("This recording is still being imported. Cancel it instead.")
             if meeting.status == MeetingStatus.FINALIZING:
                 raise ConflictError(
                     "The summary is still being written. Delete the meeting once it is done."

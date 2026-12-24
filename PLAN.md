@@ -30,8 +30,10 @@ the meeting store, D57–D60 approved 2026-12-21) is built; it waits for the use
 connect Claude Desktop or Claude Code and ask about a real meeting (PR #23 merged).
 M22 (a local LLM provider through Ollama, D61–D64 approved 2026-12-21) is built and its live
 test passes with `gemma4:12b` (PR #24 merged); it waits for the user to record a meeting with it.
-M23 (record only the call app's sound, D65–D68 approved 2026-12-22) is built; it waits for
-the user's real call with music playing.
+M23 (record only the call app's sound, D65–D68 approved 2026-12-22) is built (PR #25 merged); it
+waits for the user's real call with music playing.
+M24 (import a recording, D69–D72 approved 2026-12-23) is built; it waits for the user to import
+a real phone memo.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -105,6 +107,10 @@ the user's real call with music playing.
 | D66 | How the app is chosen (approved 2026-12-22) | New meeting gets *Record sound from*: **Everything on this Mac** (default, as today) or one app, from a list of apps that are using audio now, with those using the microphone first (that is usually the call). The last choice is remembered and preselected, but only when that app is running; otherwise it shows Everything and says why. Only with "This Mac"; BlackHole can't tell apps apart | Pick the app that uses the microphone automatically (a wrong guess loses the call); a list of apps to leave out, such as Music (can never lose the call, but every new noisy app has to be added); a fixed list of known call apps | M23 |
 | D67 | Which processes belong to an app (approved 2026-12-22) | An app's own bundle ID plus its helpers (`com.google.Chrome` and `com.google.Chrome.helper`; Slack and other Electron apps work the same way). Helpers that start later are added while recording. For a call in a browser this means the whole browser: macOS can't separate tabs. Safari plays through a WebKit process shared with other apps, and FaceTime through a system process (`avconferenced`), so each is offered only if the spike shows that its sound can be picked out; otherwise the list leaves it out and says to use Everything | Private macOS calls to find the owner of a shared process (can break in any update); the macOS 26 `bundleIDs` tap property alone (would drop macOS 14.4 to 15) | M23 |
 | D68 | When the chosen app isn't heard (approved 2026-12-22) | Losing the call is worse than recording too much, so the choice is easy to undo: if the chosen app has been silent for 15 s while another app plays sound, or has quit, the recording screen warns "Not hearing Zoom. Another app is playing sound." with **Record everything**, which switches the running recording without stopping it. It never switches by itself, because the user chose not to record other apps. The warning never names the other app | Switch to Everything automatically (records sound the user chose to leave out); only warn, and require stopping and restarting | M23 |
+| D69 | Next milestone (approved 2026-12-23) | M24 = import a recording: turn an audio or video file into a meeting with transcript, notes and summary. Stenivo only knows meetings it heard live, so a talk recorded on a phone, a call someone else recorded or a meeting where Stenivo wasn't started can't be used at all. It covers most of what the *mobile companion* (Phase 3) was for: record on the phone, import on the Mac. Everything after the audio exists already (Whisper, voice separation, notes, summary, topics, chat), and the decoder comes with faster-whisper, so there is no new dependency | A list of names and terms so they are spelled right (small and useful; good next); export to Notion, Slack or Drive (needs an account connection; copy, Markdown and MCP cover part of it); semantic search (more recall in Ask, needs an embedding model); cloud transcription (D6 still open) | M24 |
+| D70 | Which files, and how they get in (approved 2026-12-23) | *Import a recording* on New meeting: choose or drop one file. Audio (`m4a`, `mp3`, `wav`, `aiff`, `flac`, `ogg`/`opus`) and the sound of a video (`mp4`, `mov`), up to 2 GB and 6 hours; a longer or unreadable file is refused before anything is created. The title comes from the file name and the date from the file's own recording date when it has one; both can be changed before the import. The browser sends the file to Stenivo on this Mac only | Several files at once (a queue; can come later); a watched folder such as iCloud Voice Memos (imports things nobody chose); pasting a link (downloads other people's content) | M24 |
+| D71 | Who is speaking (approved 2026-12-23) | A file is one mixed track, so "Me" and "Others" can't be told apart by source. Lines go through the in-person voice separation (M9): *Speaker 1*, *Speaker 2*, named by hand afterwards as today, with the optional number of people. Without the voice model every line is *Speaker*. New meeting mode `imported`, shown as *Imported recording* | Call it an in-person meeting (no new mode, but untrue for a recorded call, and the export would say so); use a stereo file's two channels as two people (right for some call recorders, wrong for ordinary stereo) | M24 |
+| D72 | How it runs, and what is kept (approved 2026-12-23) | In the background, as fast as the Mac can, with progress and *Cancel*; the transcript fills in as it goes. Notes and the summary are written once at the end, not in live passes, which costs fewer AI calls. One import at a time, and none while recording: starting a recording pauses the import, because the live meeting comes first. If Stenivo quits, the import continues from the last saved line. Stenivo's copy of the file is deleted when the transcript is done, unless *keep audio* is on (then it follows the normal audio retention). The user's own file is never changed or deleted | Import while recording (competes for Whisper and delays live lines); always keep the file (large, and against the default of not keeping audio); start over after a quit (an hour of work can be lost) | M24 |
 
 ## 2. Assumptions (low-risk, reversible — proceeding unless told otherwise)
 
@@ -1529,6 +1535,100 @@ Built 2026-12-22. Differences from the tasks above:
   everything** beside it, not only when the warning shows.
 Not checked here (needs the user): a real call with music playing in another app.
 
+### M24 — Import a recording ◐ (built; real memo pending)
+Why: Stenivo can only use what it heard live. A memo from a phone, a recorded
+call or a meeting where it wasn't started has to be transcribed elsewhere.
+How it fits: a file becomes the same 16 kHz mono samples that a source
+delivers, so the segmenter, `Transcriber`, `SpeakerSeparator`, the finalizer
+(notes, summary) and topics are used as they are. What differs is the clock
+(positions in the file, not time) and the pace (as fast as Whisper goes).
+What is known (checked 2026-12-23): PyAV, installed with faster-whisper,
+decodes a synthetic AAC `.m4a` and resamples it to 16 kHz mono; the file also
+carries its recording date. `TranscriptionService` drops the oldest audio when
+more than 10 minutes wait, which is right live and wrong here: the import must
+wait for Whisper instead of running ahead of it.
+Tasks:
+1. Spike (first, numbers recorded here): how long an hour of speech takes with
+   the default Whisper model and voice separation; memory while decoding a
+   long file; the formats in D70, including a variable-rate `mp3`, a video and
+   a damaged file. If an hour takes more than about 20 minutes, tell the user
+   before going on.
+2. `audio/files.py`: open and check a file (has sound, length, recording date)
+   and yield samples in blocks, never the whole file in memory. PyAV becomes an
+   explicit dependency. Errors are typed: not audio, too long, damaged.
+3. Domain and migration (with a downgrade): mode `imported`, status
+   `importing`, and an `imports` row with the stored file, its length, how far
+   it got and the number of people. The transitions go through
+   `SessionController`, which already owns "one meeting at a time". The JSON
+   export stays v1: `mode` is plain text there, so only its label is new.
+4. `ImportService`: segment, transcribe and save line by line, wait for
+   Whisper, publish progress, pause for a recording, cancel, continue after a
+   restart from the last saved line; then settle the speakers and finalize.
+   After a restart the voiceprints are gone (D11), so the audio already done is
+   read again for the voices only.
+5. API: upload as a stream to a private file in the data folder (size limit
+   checked while it arrives, deleted on failure), start, progress and cancel.
+   Only this app's token can call it; the file name is used as a title, never
+   as a path.
+6. UI: *Import a recording* on New meeting (choose or drop, title, date, type,
+   participants, number of people), progress and *Cancel* on the meeting's
+   page and in History.
+7. Notes for an imported meeting: relative dates ("by Friday") are read from
+   the recording date, not from today; reminders, meeting-end detection and the
+   live screen don't apply.
+8. Docs: README, ARCHITECTURE (module, states, API, storage, privacy).
+Acceptance: an hour-long two-person `.m4a` becomes a meeting with separated
+speakers, notes, summary and topics that chat, search and MCP can use; quitting
+halfway and opening Stenivo again finishes it with no line missing or repeated;
+a recording started during an import has no late lines because of it; cancel
+leaves no meeting and no file; a damaged or silent file gives a clear message;
+the user's file is unchanged.
+Tests: synthetic files made in the test (tones and `say`-style clips, never real
+meetings); decoder errors and limits; waiting instead of dropping; pause,
+cancel and continue with the fake transcriber; the migration both ways; upload
+limits and odd file names; Vitest for the form and progress; one Playwright
+import. `slow`: a real Whisper import of a short file.
+Manual (needs the user): import one real phone memo and check the speakers.
+Not in M24: several files at once, watched folders, links, separate tracks per
+person, transcribing an existing meeting again with a better model.
+Spike (2026-12-23, M2 Max, Whisper `small` on the GPU, synthetic speech): **go**.
+- Speed: 380 s of two-person speech took 46 s with voice separation and 27 s
+  without, so about 7 and 4 minutes for an hour of speech (scaled up from that
+  clip, not run for an hour). Longer on slower Macs and larger models.
+- Memory: decoding a 6-hour file in blocks took 6 s and 36 MB more. The whole
+  run with both models loaded peaked at 733 MB. Grouping 7,500 voiceprints
+  takes under 0.1 s, so voices don't limit the length.
+- Formats: `m4a`, `mp3`, `wav`, `aiff`, `flac`, `ogg`, `opus`, `mp4` and `mov`
+  all decode to the right length, within 21 ms.
+- Damaged files: text, empty and cut-off `m4a` files fail on opening. An `mp3`
+  with a damaged part reads on when bad packets are skipped (60.0 s stated,
+  59.7 s read). A cut-off `mp3` gives no error, only less audio than stated.
+- Found: the live silence threshold is fixed, so quiet files lose speech (over
+  half at -20 dB, all at -30 dB), and steady noise makes every line run to
+  45 s. One gain for the whole file plus a threshold set from its noise floor
+  fixed both: the same 56 lines at every level down to -40 dB, and lines of 7 s
+  at most with noise. Silence and noise alone are recognised as "no speech".
+Added to the tasks: task 2 also measures the file in a first pass (level, noise
+floor, whether there is speech at all) and skips damaged packets; the import
+says so when much less audio was read than the file states; task 4 uses the
+measured gain and threshold.
+Built (2026-12-23), as planned except:
+- The import has its own page (`/meetings/import`), linked from New meeting: it
+  shares almost no fields with the recording form.
+- The import calls the transcription service line by line instead of filling its
+  queue, so nothing can be dropped and the position is exact.
+- An import skips the running-notes pass before the summary: the whole transcript
+  goes to the final pass once instead of twice, and *Refresh notes* waits for it.
+- An app that is quit leaves the meeting `importing`, not `interrupted`.
+- Without a date in the file, the date shown is when the file was last changed.
+- Meeting retention counts from the import, so an old recording isn't deleted
+  the day it is added.
+- The export schema (still v1) gains the status value `importing`, which only an
+  export made during an import can carry.
+Not measured: a full hour of speech in the finished app (the spike's 7 minutes
+is scaled up from 380 s), and live delay when a recording starts mid-import (at
+most the one line being transcribed overlaps).
+
 ## 4. Phase 1.5 (after Phase 1 sign-off)
 - Swift Core Audio process-tap helper (`native/`), `TapHelperSource`, removes BlackHole requirement — planned as M10 above.
 - Cloud STT provider if not done in M3b.
@@ -1541,7 +1641,7 @@ Not checked here (needs the user): a real call with music playing in another app
 
 ## 6. Phase 3 (designed for, not built)
 Calendar (Google/Outlook) metadata import, Drive/Notion/Slack/Teams export,
-MCP server over the meeting store (M21 above), local LLM (Ollama/MLX) provider (Ollama planned as M22 above), mobile companion.
+MCP server over the meeting store (M21 above), local LLM (Ollama/MLX) provider (Ollama planned as M22 above), mobile companion (importing phone recordings is planned as M24 above).
 
 ## 7. Testing strategy summary
 - Unit tests by default; no network; fakes for audio, STT, LLM.
@@ -1612,3 +1712,7 @@ MCP server over the meeting store (M21 above), local LLM (Ollama/MLX) provider (
 | 2026-12-22 | PR #24 merged (M22, with the fixes from its first real Ollama run). M23 (record only the call app's sound) planned; D65–D68 open. |
 | 2026-12-22 | D65–D68 approved; M23 can start. |
 | 2026-12-22 | M23 built: spike go; `stenivo-tap --app` / `--list-apps` / `record_everything`, live-updated process list, `app_not_heard` warning, `GET /api/devices/audio-apps`, `POST …/session/record-everything`, remembered `audio_app` setting, *Record sound from* in New meeting and a one-app notice on the live screen, docs. Checks: 898 pytest, 167 Vitest, 6 Swift tests. Manual (user): a real call with music playing. |
+| 2026-12-23 | PR #25 merged (M23). M24 (import a recording) planned; D69–D72 open. |
+| 2026-12-23 | D69–D72 approved with the recommended options; the M24 spike can start. |
+| 2026-12-23 | M24 spike: go. About 7 minutes per hour of speech with voice separation, all D70 formats decode, 6 hours fit in memory. Quiet and noisy files need levelling first; added to the tasks. |
+| 2026-12-23 | M24 built: `audio/files.py` (PyAV reading, levelling, typed errors), mode `imported`, status `importing`, `imports` table (migration 0011), `ImportService` (upload, line by line, waits for recordings, continues after a restart, cancel, retry), five API routes, the *Import a recording* page, progress on the meeting page and in History, docs. Checks: 941 pytest, 177 Vitest, 13 Playwright, 2 slow real-Whisper imports (normal and at -30 dB). Manual (user): import one real phone memo and check the speakers. |

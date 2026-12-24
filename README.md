@@ -15,6 +15,13 @@ the conversation. No bot joins your call.
 
 - Three recording modes: **virtual meeting** (mic + system audio),
   **in-person** (mic), **system audio only** (webinars, lectures).
+- **Import a recording**: make a meeting from a file you already have, such as
+  a phone memo (`m4a`, `mp3`, `wav`, `aiff`, `flac`, `ogg`, `opus`, or the
+  sound of an `mp4` or `mov`; up to 6 hours and 2 GB). It is transcribed in
+  the background on this Mac with voices told apart, then gets the same notes
+  and summary. Quiet and noisy files are levelled first. A live recording
+  always comes first, and an import that was interrupted continues when you
+  open Stenivo again. See *Import a recording* on New meeting.
 - Device selection, live level meters, start / pause / resume / stop,
   recording timer and a persistent recording indicator.
 - Real-time transcription with interim and final text, timestamps, and
@@ -107,6 +114,9 @@ the conversation. No bot joins your call.
 - Recording only starts when you press **Start**, with a consent reminder.
 - Meetings are stored locally in `~/Library/Application Support/Stenivo/`.
 - Raw audio is not kept unless you enable it.
+- An imported file is copied into Stenivo's folder while it is transcribed. The
+  copy is deleted afterwards, unless you keep raw audio, or when you cancel.
+  Your own file is only read.
 - Local transcription is the default; any external provider is labelled
   **External** in the UI and recorded on each meeting.
 - API keys live in the macOS Keychain, never in files or logs.

@@ -29,12 +29,14 @@ from stenivo.notes.topics import TopicService
 from stenivo.secrets import Credentials, KeychainSecretStore, MemorySecretStore, SecretStore
 from stenivo.session.controller import SessionController, SourceFactory
 from stenivo.session.hub import EventHub
+from stenivo.session.importer import ImportService
 from stenivo.session.notify import MacNotifier, Notifier
 from stenivo.session.power import KeepAwake, NoKeepAwake, default_keep_awake
 from stenivo.storage.action_items import ActionItemRepository
 from stenivo.storage.chat import ChatRepository
 from stenivo.storage.db import Database
 from stenivo.storage.followup import FollowupRepository
+from stenivo.storage.imports import ImportStore
 from stenivo.storage.library_chat import LibrarySearch, ThreadRepository
 from stenivo.storage.meetings import MeetingRepository
 from stenivo.storage.notes import LlmCallRepository, NotesRepository
@@ -96,6 +98,7 @@ class Services:
     calendar: CalendarService
     reminders: ReminderService
     sessions: SessionController
+    imports: ImportService
     notifier: Notifier
     local_llm: Callable[[str], OllamaProvider]  # Ollama at a (loopback) address
     recovered: tuple[str, ...]  # meetings found interrupted at startup
@@ -225,6 +228,17 @@ class Services:
             notifier=notifier,
             topics=topics,
         )
+        imports = ImportService(
+            store=ImportStore(db, env.data_dir),
+            sessions=sessions,
+            meetings=meetings,
+            transcripts=transcripts,
+            settings=settings,
+            hub=hub,
+            data_dir=env.data_dir,
+            # Its own hold: a recording that ends must not let the Mac sleep mid-import.
+            keep_awake=default_keep_awake() if env.prevent_sleep else NoKeepAwake(),
+        )
         calendar = CalendarService(o.calendar_source or _calendar_source(env), settings)
         reminders = ReminderService(
             calendar=calendar,
@@ -233,6 +247,7 @@ class Services:
             sessions=sessions,
             notifier=notifier,
         )
+        await imports.resume_pending()
         return cls(
             env=env,
             db=db,
@@ -259,12 +274,14 @@ class Services:
             calendar=calendar,
             reminders=reminders,
             sessions=sessions,
+            imports=imports,
             notifier=notifier,
             local_llm=local_llm,
             recovered=tuple(recovered),
         )
 
     async def stop(self) -> None:
+        await self.imports.shutdown()
         await self.sessions.shutdown()
         await self.topics.shutdown()
         await self.notes.shutdown()

@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select, update
 
 from stenivo.audio.recorder import RecordedFile
-from stenivo.domain.enums import MeetingStatus
+from stenivo.domain.enums import MeetingStatus, RecordingMode
 from stenivo.domain.session import Action, next_status
 from stenivo.storage import models as m
 from stenivo.storage.db import Database
@@ -64,6 +64,15 @@ class SessionStore:
             extra={"meeting_id": meeting_id, "from": current.value, "to": new.value},
         )
         return new
+
+    async def complete(self, meeting_id: str) -> None:
+        """``ended_at`` is now, or for an imported recording when that one ended (M24)."""
+        async with self._db.session() as session:
+            meeting = await session.get(m.Meeting, meeting_id)
+        ended = datetime.now(UTC)
+        if meeting is not None and meeting.mode == RecordingMode.IMPORTED and meeting.started_at:
+            ended = meeting.started_at + timedelta(milliseconds=meeting.duration_ms)
+        await self.transition(meeting_id, "complete", ended_at=ended)
 
     async def mark_started(self, meeting_id: str, at: datetime) -> None:
         async with self._db.session() as session, session.begin():

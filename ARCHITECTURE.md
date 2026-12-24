@@ -98,6 +98,7 @@ src/stenivo/
     tap.py                # TapHelperSource: "This Mac" system audio via native/stenivo-tap (M10)
     engine.py             # CaptureEngine: sources per mode, start/pause/resume/stop (drains)
     recorder.py           # optional raw-audio retention (FLAC per source, 0600)
+    files.py              # M24: check, level and read a recording from a file (PyAV)
   tools/audio_check.py    # `stenivo-audio-check` CLI for trying devices
   tools/transcribe_check.py # `stenivo-transcribe-check`: live transcription without the app
   transcription/
@@ -146,6 +147,7 @@ src/stenivo/
   session/
     controller.py         # SessionController finite-state machine
     recovery.py           # interrupted-meeting detection & resume
+    importer.py           # M24: ImportService: upload, transcribe line by line, continue, cancel
   services.py             # composition root: builds and wires the services below
   storage/
     db.py models.py fts.py errors.py
@@ -153,6 +155,7 @@ src/stenivo/
     library_chat.py       # threads + LibrarySearch (FTS over finished meetings)
     action_items.py       # action items across meetings (query, repeats, due groups)
     topics.py             # M18: topics, meeting links (AI / user / removed), scans
+    imports.py            # M24: how far an import got, Stenivo's copy of the file
     migrations/           # Alembic
   export/
     model.py              # MeetingExport (JSON schema v1, committed in schemas/)
@@ -162,7 +165,7 @@ src/stenivo/
     deps.py auth.py
     routes/ meetings.py session.py notes.py chat.py library_chat.py export.py action_items.py
             devices.py settings.py templates.py retention.py followup.py prep.py topics.py
-            calendar.py reminders.py
+            calendar.py reminders.py imports.py
     ws.py
   session/power.py        # keep-awake while recording (caffeinate), sleep detection
   session/notify.py       # Notifier: "has the meeting ended?" / "a meeting is starting" (no content), window to front
@@ -186,6 +189,7 @@ Dependency rule: `domain` imports nothing internal; `audio`, `transcription`,
 | Virtual meeting | mic + system | mic → **"Me"**; system → **"Others"** (or provider diarization labels "Speaker 1…" within the system stream) |
 | In-person | mic | **"Speaker 1"**, **"Speaker 2"**, … by voice (local voice model, M9; [docs/voice-separation.md](docs/voice-separation.md)); **"Speaker"** when voice separation is off or its model is missing |
 | System only | system | **"Speaker"** / diarization labels |
+| Imported (M24) | a file, stored as `mic` lines | as in person |
 
 Rules: never invent a name. A label becomes a participant's name only when the
 user explicitly maps it in the UI. Labels are stored per segment as
@@ -771,6 +775,26 @@ model.
   question or *Keep recording* the rule waits for new speech before asking
   again. All of it runs in the backend, so it works with the window hidden
   or closed. `STENIVO_END_TIMING_SCALE` shortens every wait (tests only).
+- **Imports** (M24, D69–D72): `draft ──import──► importing ──imported──►
+  finalizing`, both the app's own transitions; an imported meeting can never be
+  recorded. The file is uploaded to `<data>/imports/` and checked before a
+  meeting exists, then moved to the meeting's audio folder and registered in
+  `audio_files`, so deleting the meeting always deletes it.
+  - `audio/files.py` reads the whole file once to measure it: one gain brings
+    speech to the level of live audio and the silence threshold follows the
+    file's noise floor. Damaged packets are skipped; reading much less than the
+    file states is reported.
+  - `ImportService` transcribes and saves one line, then stores the position
+    (`TranscriptionService.process`, which waits; the live queue would drop
+    audio). It checks between lines whether a meeting is being recorded and
+    waits for it, so at most one line overlaps with a recording that starts.
+  - A restart cuts the file into the same lines again. Lines before the
+    position are only heard for their voices (D11: voiceprints are never
+    stored), anything saved after it is dropped and done again.
+  - `started_at` is the recording date, so relative deadlines are read from it;
+    meeting retention counts from the import instead.
+  - Cancel deletes the meeting and the copy. A failure keeps both and offers
+    another try. When done the copy is deleted unless raw audio is kept.
 - One active session at a time (Phase 1).
 - **Recovery** on startup: any meeting in `recording|paused|finalizing` becomes
   `interrupted`. The UI offers *Resume recording* (new `recording_span`) or
@@ -810,6 +834,8 @@ templates(id = slug, name, description, definition_json, is_builtin, version, up
                  -- built-ins are upserted from code at startup (no migration needed)
 settings(key PK, value_json, updated_at)                   -- non-secret settings
 audio_files(id, meeting_id FK, source, path, codec, bytes, expires_at)
+imports(meeting_id PK FK, path, duration_ms, position_ms, gain, silence_rms,
+         expected_speakers NULL, created_at)  -- M24: only while importing
 llm_calls(id, meeting_id FK, purpose, model, input_tokens, output_tokens,
          cache_read_tokens, latency_ms, status, created_at)   -- no prompt content
 notes_revisions(id, meeting_id FK, revision, snapshot_json, created_at)
@@ -875,6 +901,9 @@ REST (`/api`, JSON, Pydantic models, token header):
 | POST | `/meetings/{id}/session/finish` | finish an interrupted / failed meeting |
 | POST | `/meetings/{id}/session/record-everything` | M23: record all sound instead of one app's, without stopping |
 | POST | `/meetings/{id}/session/keep` | answer "has the meeting ended?" with keep recording (`stop_asking`: don't ask again in this meeting) |
+| POST/DELETE | `/imports/file`, `/imports/file/{upload_id}` | M24: send a recording (raw body, name in `X-File-Name`) and get its title, date and length / discard it |
+| GET/POST | `/imports` | M24: the import under way / make a meeting from the sent file |
+| DELETE/POST | `/meetings/{id}/import`, `/meetings/{id}/import/retry` | M24: cancel (deletes the meeting) / try again after a failure |
 | GET | `/meetings/{id}/transcript` | paginated segments, with `speaker_name` where the label is matched |
 | GET | `/meetings/{id}/notes` | notes, rolling summary, final summary, status, token usage |
 | POST/PATCH/DELETE | `/meetings/{id}/notes`, `/notes/{note_id}` | user add/edit (locks) / delete (tombstone) |
@@ -915,7 +944,7 @@ REST (`/api`, JSON, Pydantic models, token header):
 | GET | `/health` | readiness incl. model loaded, permissions |
 
 WebSocket `/api/meetings/{id}/events`: server → client events `hello`
-(snapshot), `session.state`, `session.end_check`, `audio.level`, `source.status`, `audio.warning`,
+(snapshot), `session.state`, `session.end_check`, `import.progress`, `audio.level`, `source.status`, `audio.warning`,
 `transcript.interim | final | gap`, `transcription.status`, `notes.updated`
 (full notes view), `notes.status`, `ping`, `resync`. Each event has a monotonic `seq` within the server
 process; every `hello` sets the client's baseline and the client then fetches
@@ -927,7 +956,7 @@ loses only level updates; otherwise it receives `resync` and reconnects.
 
 ## 11. Frontend
 
-Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
+Routes: `/meetings/new`, `/meetings/import`, `/meetings/:id/live`, `/meetings` (history),
 `/meetings/:id` (detail, `?segment=N` opens the transcript at a line),
 `/action-items`, `/topics` and `/topics/:id`, `/ask` and `/ask/:threadId`, `/templates`, `/settings`.
 
@@ -1038,6 +1067,10 @@ Routes: `/meetings/new`, `/meetings/:id/live`, `/meetings` (history),
   meetings only, re-checks the settings on every call, labels meeting text
   as quoted content, and logs no queries or content. What a connected app
   reads goes to that app's AI provider, and the Settings text says so.
+- Imported files (M24) are untrusted input: the extension is checked against a
+  list, size and length are limited while the file arrives, the name only ever
+  becomes a title, and it travels in a header because URLs are logged. Copies
+  are private (0600), and leftovers are removed at startup.
 - Data dir outside the repo; `.gitignore` additionally blocks `*.db`, audio,
   `.env`, exports.
 
