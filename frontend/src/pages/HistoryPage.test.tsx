@@ -39,6 +39,30 @@ const listUrls = (calls: { method: string; url: string }[]) =>
   calls.filter((c) => c.method === 'GET' && c.url.startsWith('/api/meetings?')).map((c) => c.url)
 
 describe('HistoryPage', () => {
+  it('shows how far an import is', async () => {
+    mockApi({
+      'GET /meetings': {
+        items: [{ ...ITEM, mode: 'imported', status: 'importing' }],
+        total: 1,
+        limit: 25,
+        offset: 0,
+      },
+      'GET /imports': {
+        meeting_id: 'm1',
+        progress: {
+          state: 'running',
+          position_ms: 40,
+          duration_ms: 100,
+          seconds_left: 9,
+          message: null,
+        },
+      },
+    })
+    renderPage()
+    expect(await screen.findByText(/Importing 40%/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete Budget review' })).toBeDisabled()
+  })
+
   it('lists meetings with preview, duration and people', async () => {
     mockApi({ 'GET /meetings': { items: [ITEM], total: 1, limit: 25, offset: 0 } })
     renderPage()

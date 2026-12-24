@@ -471,3 +471,66 @@ test('a calendar meeting that is starting asks to record it', async ({ page }) =
   // The event was recorded: it isn't asked again.
   await expect(banner).toHaveCount(0)
 })
+
+/** Two "people" (pitches) taking turns, as a 16-bit mono WAV file. */
+function conversation(turns: number): Buffer {
+  const rate = 16_000
+  const samples: number[] = []
+  const add = (seconds: number, hz: number) => {
+    for (let i = 0; i < seconds * rate; i++) {
+      samples.push(hz ? Math.round(6000 * Math.sin((2 * Math.PI * hz * i) / rate)) : 0)
+    }
+  }
+  for (let i = 0; i < turns; i++) {
+    add(2, i % 2 ? 600 : 200)
+    add(1.5, 0)
+  }
+  const wav = Buffer.alloc(44 + samples.length * 2)
+  wav.write('RIFF', 0)
+  wav.writeUInt32LE(36 + samples.length * 2, 4)
+  wav.write('WAVEfmt ', 8)
+  wav.writeUInt32LE(16, 16)
+  wav.writeUInt16LE(1, 20)
+  wav.writeUInt16LE(1, 22)
+  wav.writeUInt32LE(rate, 24)
+  wav.writeUInt32LE(rate * 2, 28)
+  wav.writeUInt16LE(2, 32)
+  wav.writeUInt16LE(16, 34)
+  wav.write('data', 36)
+  wav.writeUInt32LE(samples.length * 2, 40)
+  samples.forEach((s, i) => wav.writeInt16LE(s, 44 + i * 2))
+  return wav
+}
+
+test('import a recording: transcript with speakers, notes and summary', async ({ page }) => {
+  await page.goto('/meetings/new')
+  await page.getByRole('link', { name: 'Import a recording' }).click()
+
+  const input = page.getByLabel('Recording file')
+  await input.setInputFiles({
+    name: 'notes.m4a',
+    mimeType: 'audio/mp4',
+    buffer: Buffer.from('this is not audio'),
+  })
+  await expect(page.getByRole('alert')).toContainText('no sound Stenivo can read')
+
+  await input.setInputFiles({
+    name: 'Site_visit.wav',
+    mimeType: 'audio/wav',
+    buffer: conversation(8),
+  })
+  await expect(page.getByLabel('Title')).toHaveValue('Site visit')
+  await page.getByLabel('Recorded on').fill('2026-03-05T09:30')
+  await page.getByRole('button', { name: 'Import', exact: true }).click()
+
+  await expect(page).toHaveURL(/\/meetings\/[\w-]+$/)
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 30_000 })
+  await page.getByRole('tab', { name: 'Transcript' }).click()
+  const transcript = page.getByLabel('Transcript')
+  await expect(transcript.locator('li[data-segment-id]')).toHaveCount(8)
+  await expect(transcript.getByText('Speaker 1', { exact: true }).first()).toBeVisible()
+  await expect(transcript.getByText('Speaker 2', { exact: true }).first()).toBeVisible()
+  await page.getByRole('tab', { name: 'Details' }).click()
+  await expect(page.getByText(/Mar 5/).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: /recording/i })).toHaveCount(0)
+})

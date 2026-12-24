@@ -6,7 +6,14 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 from stenivo.domain.calendar import CalendarLink, is_video_link
 from stenivo.domain.enums import MeetingStatus, MeetingType, RecordingMode
@@ -14,6 +21,15 @@ from stenivo.domain.enums import MeetingStatus, MeetingType, RecordingMode
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 OptionalText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+
+
+def _recordable(mode: RecordingMode) -> RecordingMode:
+    if mode is RecordingMode.IMPORTED:
+        raise ValueError("import a file to make an imported meeting")
+    return mode
+
+
+LiveMode = Annotated[RecordingMode, AfterValidator(_recordable)]
 
 MAX_PARTICIPANTS = 100
 MAX_MANUAL_NOTES_CHARS = 200_000
@@ -42,7 +58,7 @@ class ParticipantEdit(ParticipantIn):
 class MeetingCreate(_Model):
     title: Title | None = None  # server generates a dated default
     meeting_type: MeetingType = MeetingType.GENERAL
-    mode: RecordingMode = RecordingMode.VIRTUAL
+    mode: LiveMode = RecordingMode.VIRTUAL
     template_id: str | None = None  # default: the type's built-in (D27)
     language: Annotated[str, StringConstraints(pattern=r"^[a-z]{2,3}(-[A-Z]{2})?$")] = "en"
     participants: list[ParticipantIn] = Field(default=[], max_length=MAX_PARTICIPANTS)
@@ -64,7 +80,7 @@ class MeetingUpdate(_Model):
 
     title: Title | None = None
     meeting_type: MeetingType | None = None
-    mode: RecordingMode | None = None
+    mode: LiveMode | None = None
     template_id: str | None = None
     participants: list[ParticipantEdit] | None = Field(default=None, max_length=MAX_PARTICIPANTS)
 

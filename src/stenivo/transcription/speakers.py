@@ -295,6 +295,10 @@ class SpeakerSeparator:
         """Link a saved segment to the voiceprints behind it."""
         self._segments[segment_id] = tuple(refs)
 
+    def restore(self, samples: Samples, segment_id: int) -> None:
+        """Hear a line saved earlier again: voiceprints don't outlive the app (D11)."""
+        self.bind([self._remember(samples, len(samples) / SAMPLE_RATE)], segment_id)
+
     def final_labels(self) -> dict[int, str]:
         """Settled label per saved segment, after seeing the whole meeting."""
         if not self._embeddings:

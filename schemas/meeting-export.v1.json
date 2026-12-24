@@ -347,7 +347,8 @@
         "finalizing",
         "completed",
         "needs_attention",
-        "interrupted"
+        "interrupted",
+        "importing"
       ],
       "title": "MeetingStatus",
       "type": "string"

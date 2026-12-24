@@ -138,3 +138,23 @@ def test_calendar_downgrade_keeps_meetings(tmp_path: Path) -> None:
         assert not {"calendar_event_id", "scheduled_start", "scheduled_end", "join_url"} & columns
         assert conn.execute("SELECT COUNT(*) FROM transcript_segments").fetchone() == (1,)
     dbmod.upgrade(path)
+
+
+def test_imports_downgrade_leaves_meetings_an_older_version_can_read(tmp_path: Path) -> None:
+    path = tmp_path / "stenivo.db"
+    dbmod.upgrade(path)
+    with sqlite3.connect(path) as conn:
+        for meeting_id, status in (("a", "importing"), ("b", "completed")):
+            conn.execute(
+                "INSERT INTO meetings(id, title, meeting_type, mode, status, language, created_at, "
+                "updated_at, duration_ms, used_external_processing) VALUES "
+                "(?, 't', 'general', 'imported', ?, 'en', '2026-01-01', '2026-01-01', 0, 0)",
+                (meeting_id, status),
+            )
+    dbmod.downgrade(path, "0010")
+    assert "imports" not in objects(path, "table")
+    with sqlite3.connect(path) as conn:
+        rows = conn.execute("SELECT mode, status FROM meetings ORDER BY id").fetchall()
+    assert rows == [("in_person", "interrupted"), ("in_person", "completed")]
+    dbmod.upgrade(path)
+    assert "imports" in objects(path, "table")

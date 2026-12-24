@@ -33,6 +33,7 @@ export const STATUS_LABELS: Record<MeetingStatus, string> = {
   completed: 'Completed',
   needs_attention: 'Needs attention',
   interrupted: 'Interrupted',
+  importing: 'Importing',
 }
 
 /** Live meetings open on the live screen; everything else on the detail screen. */

@@ -5,6 +5,7 @@ import { Link, useSearchParams } from 'react-router'
 
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { STATUS_LABELS, formatDateTime, formatDuration, meetingPath } from '../lib/format'
+import { getActiveImport, importPercent } from '../lib/imports'
 import { deleteMeeting, listMeetings } from '../lib/meetings'
 import { listTopics } from '../lib/topics'
 import {
@@ -27,7 +28,7 @@ const SORTS: [string, string][] = [
   ['duration:desc', 'Longest first'],
 ]
 
-const LIVE = new Set<MeetingStatus>(['recording', 'paused', 'finalizing'])
+const LIVE = new Set<MeetingStatus>(['recording', 'paused', 'finalizing', 'importing'])
 
 function useDebounced<T>(value: T, ms: number): T {
   const [debounced, setDebounced] = useState(value)
@@ -99,6 +100,14 @@ export function HistoryPage() {
     queryKey: ['meetings', query],
     queryFn: () => listMeetings(query),
     placeholderData: keepPreviousData,
+    refetchInterval: (query) =>
+      query.state.data?.items.some((m) => m.status === 'importing') ? 5000 : false,
+  })
+  const importing = useQuery({
+    queryKey: ['active-import'],
+    queryFn: getActiveImport,
+    enabled: meetings.data?.items.some((m) => m.status === 'importing') ?? false,
+    refetchInterval: 3000,
   })
 
   const remove = async () => {
@@ -267,6 +276,9 @@ export function HistoryPage() {
                 {m.status !== 'completed' && (
                   <span className="rounded-full border border-border px-1.5 text-xs text-muted">
                     {STATUS_LABELS[m.status]}
+                    {m.status === 'importing' &&
+                      importing.data?.meeting_id === m.id &&
+                      ` ${importPercent(importing.data.progress.position_ms, importing.data.progress.duration_ms)}%`}
                   </span>
                 )}
               </div>
@@ -290,7 +302,13 @@ export function HistoryPage() {
             <button
               type="button"
               aria-label={`Delete ${m.title}`}
-              title={LIVE.has(m.status) ? 'Finish the meeting first' : 'Delete'}
+              title={
+                m.status === 'importing'
+                  ? 'Open it to cancel the import'
+                  : LIVE.has(m.status)
+                    ? 'Finish the meeting first'
+                    : 'Delete'
+              }
               disabled={LIVE.has(m.status)}
               onClick={() => setPending(m)}
               className="rounded p-1.5 text-muted hover:bg-bg hover:text-recording disabled:opacity-30"

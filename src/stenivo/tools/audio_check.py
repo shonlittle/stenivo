@@ -45,7 +45,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="stenivo-audio-check", description=__doc__)
     parser.add_argument("--list", action="store_true", help="list input devices and exit")
     parser.add_argument(
-        "--mode", choices=[m.value for m in RecordingMode], default=RecordingMode.VIRTUAL.value
+        "--mode",
+        choices=[m.value for m in RecordingMode if m is not RecordingMode.IMPORTED],
+        default=RecordingMode.VIRTUAL.value,
     )
     parser.add_argument("--seconds", type=float, default=10.0)
     parser.add_argument("--mic", help="microphone device name (default: system default)")

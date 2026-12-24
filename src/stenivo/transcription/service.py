@@ -59,6 +59,9 @@ logger = logging.getLogger(__name__)
 Publish = Callable[[TranscriptEvent], Awaitable[None]]
 Sleep = Callable[[float], Awaitable[None]]
 
+# One track with several people on it.
+SEPARATED_MODES = frozenset({RecordingMode.IN_PERSON, RecordingMode.IMPORTED})
+
 _PRIORITY = {AudioSource.SYSTEM: 0, AudioSource.MIC: 1}
 
 
@@ -123,7 +126,7 @@ class TranscriptionService:
         self._sleep = sleep
         self._monotonic = monotonic
         self._interim_ready_at = 0.0
-        self.speakers = speakers if mode is RecordingMode.IN_PERSON else None
+        self.speakers = speakers if mode in SEPARATED_MODES else None
 
         self._loop: asyncio.AbstractEventLoop | None = None
         self._finals: list[tuple[int, int, Utterance]] = []
@@ -152,6 +155,14 @@ class TranscriptionService:
         if loop is None or loop.is_closed():
             return
         loop.call_soon_threadsafe(self._accept, event)
+
+    async def process(self, utterance: Utterance) -> None:
+        """Transcribe and save one line now, without the live queue (imports, M24).
+
+        A file can be read far faster than it is transcribed, so the caller
+        waits for each line; the live queue would drop the oldest audio.
+        """
+        await self._final(utterance)
 
     async def drain(self) -> None:
         """Transcribe everything already queued, then stop the worker.

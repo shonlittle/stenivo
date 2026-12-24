@@ -33,7 +33,7 @@ const KINDS = {
     status: getVoiceModelStatus,
     prepare: prepareVoiceModel,
     name: 'voice model',
-    why: 'Telling people apart in the room runs on this Mac and needs the',
+    why: 'Telling voices apart runs on this Mac and needs the',
     size: () => 'about 30 MB',
   },
 } as const

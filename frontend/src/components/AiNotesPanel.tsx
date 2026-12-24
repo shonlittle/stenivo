@@ -21,6 +21,8 @@ interface Props {
   notes: NotesView | null
   status: NotesStatus | null
   live: boolean
+  /** Being imported (M24): notes come once, at the end. */
+  importing?: boolean
   segmentStart: (segmentId: number) => number | undefined
   onJump: (segmentId: number) => void
   onRefresh: () => void
@@ -34,6 +36,7 @@ export function AiNotesPanel({
   notes,
   status,
   live,
+  importing = false,
   segmentStart,
   onJump,
   onRefresh,
@@ -50,7 +53,7 @@ export function AiNotesPanel({
       <div className="flex items-center gap-2 px-4 pt-3 pb-2 text-xs text-muted">
         <Sparkles aria-hidden className="size-3.5" />
         <span aria-live="polite">{final ? 'Final notes' : statusLine(status)}</span>
-        {!final && (
+        {!final && !importing && (
           <button
             type="button"
             onClick={onRefresh}
@@ -107,7 +110,9 @@ export function AiNotesPanel({
           <p className="mt-8 text-center text-sm text-muted">
             {live
               ? 'Notes appear after a few minutes of conversation.'
-              : 'No AI notes for this meeting.'}
+              : importing
+                ? 'Notes are written once the whole recording is transcribed.'
+                : 'No AI notes for this meeting.'}
           </p>
         )}
         {headings(sections).map(([kind, title]) => {

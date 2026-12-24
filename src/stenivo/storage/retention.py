@@ -17,9 +17,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from pydantic import BaseModel
-from sqlalchemy import Select, delete, func, literal, select
+from sqlalchemy import Select, case, delete, func, literal, select
 
-from stenivo.domain.enums import MeetingStatus
+from stenivo.domain.enums import ACTIVE_STATUSES, MeetingStatus, RecordingMode
 from stenivo.storage import models as m
 from stenivo.storage.db import Database
 from stenivo.storage.meetings import MeetingRepository
@@ -28,7 +28,7 @@ from stenivo.storage.settings_store import SettingsStore
 logger = logging.getLogger(__name__)
 
 RUN_INTERVAL = timedelta(days=1)
-_BUSY = (MeetingStatus.RECORDING, MeetingStatus.PAUSED, MeetingStatus.FINALIZING)
+_BUSY = tuple(ACTIVE_STATUSES)
 
 
 @dataclass(frozen=True)
@@ -135,7 +135,11 @@ class RetentionService:
 
     @staticmethod
     def _meeting_query(cutoff: datetime) -> Select[str]:
-        ended = func.coalesce(m.Meeting.ended_at, m.Meeting.created_at)
+        # An old recording imported today is new here: count from the import (M24).
+        ended = case(
+            (m.Meeting.mode == RecordingMode.IMPORTED, m.Meeting.created_at),
+            else_=func.coalesce(m.Meeting.ended_at, m.Meeting.created_at),
+        )
         return select(m.Meeting.id).where(
             m.Meeting.status == MeetingStatus.COMPLETED,
             ended < literal(cutoff, m.UTCDateTime()),

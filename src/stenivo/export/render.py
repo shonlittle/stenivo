@@ -20,6 +20,7 @@ MODE_LABELS = {
     "virtual": "Virtual meeting (microphone and system audio)",
     "in_person": "In person (microphone)",
     "system_only": "System audio only",
+    "imported": "Imported recording",
 }
 _SPACE = re.compile(r"\s+")
 _SLUG = re.compile(r"[^a-z0-9]+")

@@ -3,9 +3,16 @@
 import type { ThemePreference } from './theme'
 
 export type MeetingStatus =
-  'draft' | 'recording' | 'paused' | 'finalizing' | 'completed' | 'needs_attention' | 'interrupted'
+  | 'draft'
+  | 'recording'
+  | 'paused'
+  | 'finalizing'
+  | 'completed'
+  | 'needs_attention'
+  | 'interrupted'
+  | 'importing'
 
-export type RecordingMode = 'virtual' | 'in_person' | 'system_only'
+export type RecordingMode = 'virtual' | 'in_person' | 'system_only' | 'imported'
 export type SessionAction = 'start' | 'pause' | 'resume' | 'stop' | 'finish'
 export type SourceName = 'mic' | 'system'
 
@@ -208,7 +215,41 @@ export interface SessionSnapshot {
   end_check?: EndCheck | null
   /** This recording asks when the meeting seems over. */
   end_detection?: boolean
+  /** How far the import is (status importing, M24). */
+  importing?: ImportView | null
   seq: number
+}
+
+export interface ImportView {
+  /** waiting: a meeting is being recorded, which comes first. */
+  state: 'running' | 'waiting' | 'failed'
+  position_ms: number
+  duration_ms: number
+  seconds_left: number | null
+  message: string | null
+}
+
+export interface ActiveImport {
+  meeting_id: string
+  progress: ImportView
+}
+
+/** A file received and checked, not yet a meeting. */
+export interface UploadedFile {
+  upload_id: string
+  title: string
+  recorded_at: string | null
+  duration_ms: number
+  notice: string | null
+}
+
+export interface ImportRequest {
+  upload_id: string
+  title: string
+  recorded_at: string
+  meeting_type: MeetingType
+  participants: { display_name: string }[]
+  expected_speakers?: number
 }
 
 export interface EndCheck {
