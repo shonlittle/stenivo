@@ -8,6 +8,7 @@ import { ConnectionsSettings } from '../components/ConnectionsSettings'
 import { LocalModelSettings } from '../components/LocalModelSettings'
 import { ModelGate } from '../components/ModelGate'
 import { RetentionSettings } from '../components/RetentionSettings'
+import { TermsField } from '../components/TermsField'
 import { useTheme } from '../hooks/useTheme'
 import { getDevices } from '../lib/meetings'
 import { getSettings, getTemplates, patchSettings } from '../lib/settings'
@@ -45,6 +46,7 @@ const RESTART_FIELDS = new Set<keyof UserSettings>([
   'stt_provider',
   'whisper_model',
   'voice_separation',
+  'terms',
   'end_detection',
   'end_silence_minutes',
   'end_countdown_minutes',
@@ -188,6 +190,11 @@ export function SettingsPage() {
           </span>
         </label>
         <ModelGate kind="voices" enabled={values.voice_separation} />
+        <TermsField
+          terms={values.terms}
+          locked={locked.has('terms')}
+          onSave={(terms) => quietSave({ terms })}
+        />
       </Section>
 
       <Section

@@ -66,6 +66,7 @@ export const SETTINGS = {
     stt_provider: 'local',
     whisper_model: 'base',
     voice_separation: true,
+    terms: [] as string[],
     llm_provider: 'anthropic',
     incremental_model: 'claude-opus-5-5',
     final_model: 'claude-opus-5-5',

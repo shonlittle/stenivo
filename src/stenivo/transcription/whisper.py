@@ -15,12 +15,14 @@ import platform
 import sys
 import threading
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel
 
 from stenivo.audio.types import SAMPLE_RATE, Samples
+from stenivo.domain.terms import fit_terms, join_terms
 from stenivo.transcription.base import (
     ModelNotReadyError,
     ResultSegment,
@@ -188,6 +190,10 @@ FALLBACK_TEMPERATURES = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
 TOKENS_PER_SECOND = 12
 TOKENS_BASE = 16
 WHISPER_MAX_TOKENS = 448 // 2 - 4
+# Names and terms (M25) share the prompt's half of the window with the
+# previous text, so they get most of it and the text is cut to what is left.
+WHISPER_PROMPT_TOKENS = 448 // 2 - 1
+TERM_TOKENS = 160
 
 
 def max_new_tokens(audio_seconds: float) -> int:
@@ -214,6 +220,22 @@ class WhisperTranscriber:
         self._beam_size = beam_size
         self._interim_beam_size = interim_beam_size
 
+    def _tokens(self, text: str) -> list[int]:
+        # As faster-whisper encodes prompts and hotwords: a leading space, no markers.
+        return self._model.hf_tokenizer.encode(" " + text.strip(), add_special_tokens=False).ids
+
+    def fit_terms(self, terms: Sequence[str]) -> list[str]:
+        return fit_terms(terms, lambda text: len(self._tokens(text)), TERM_TOKENS)
+
+    def _hints(self, prompt: str | None, terms: Sequence[str]) -> dict[str, Any]:
+        """Previous text and terms; together never more than Whisper accepts."""
+        if not terms:
+            return {"initial_prompt": prompt or None}
+        words = join_terms(terms)
+        left = max(0, WHISPER_PROMPT_TOKENS - len(self._tokens(words)))
+        previous = self._tokens(prompt)[-left:] if prompt and left else []
+        return {"initial_prompt": previous or None, "hotwords": words}
+
     def beam_for(self, *, interim: bool) -> int:
         return self._interim_beam_size if interim else self._beam_size
 
@@ -225,6 +247,7 @@ class WhisperTranscriber:
         prompt: str | None = None,
         interim: bool = False,
         word_timestamps: bool = False,
+        terms: Sequence[str] = (),
     ) -> TranscriptionResult:
         model = self._model
         started = time.monotonic()
@@ -239,7 +262,7 @@ class WhisperTranscriber:
                 # live line then took 10-40 s and held up every final behind it.
                 max_new_tokens=max_new_tokens(len(samples) / SAMPLE_RATE),
                 temperature=0.0 if interim else FALLBACK_TEMPERATURES,
-                initial_prompt=prompt or None,
+                **self._hints(prompt, terms),
                 condition_on_previous_text=False,  # each utterance stands alone
                 vad_filter=False,  # we already segment on silence
                 without_timestamps=False,

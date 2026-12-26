@@ -29,6 +29,10 @@ the conversation. No bot joins your call.
   its own label (Speaker 1, Speaker 2, …) from a small voice model on this
   Mac ([docs/voice-separation.md](docs/voice-separation.md)). Stenivo never
   guesses names: you match labels to people.
+- **Names and terms**: list the people, products and companies the transcript
+  should spell right (Settings > Transcription, up to 40). A meeting's
+  participants are added for you. The words are hints for the speech model on
+  this Mac; the list isn't sent to the AI provider.
 - Incremental AI notes: executive summary, discussion points, decisions,
   action items (owner/due only when explicitly stated), open questions, risks,
   follow-ups — each linked to the transcript lines that support it.
@@ -278,7 +282,8 @@ uv run stenivo-transcribe-check --prepare --mode virtual --seconds 30
 ```
 
 which then transcribes live speech in the terminal. Nothing is saved or sent
-anywhere by this check.
+anywhere by this check. Add `--terms "Quorvia, Aoife Byrne"` to see how a list
+of names and terms changes the spelling.
 
 ### Trying the UI without microphones
 
@@ -349,6 +354,7 @@ development are documented in [.env.example](.env.example).
 | Notes refresh | every 90 s with ≥ 150 new words |
 | Raw audio | not kept (when kept: deleted after 7 days) |
 | Meeting retention | keep forever |
+| Names and terms | none; up to 40, one per line (Settings > Transcription). Applies from the next recording or import |
 | Whisper runs on | Apple GPU on Apple silicon, else the CPU (`STENIVO_WHISPER_DEVICE=cpu` to force the CPU; on Intel Macs choose the Base model in Settings) |
 | Whisper beam size | 5 for final lines (`STENIVO_WHISPER_BEAM_SIZE=1` is faster, less accurate) |
 | Whisper CPU threads | automatic (`STENIVO_WHISPER_THREADS=2` is gentler on older Macs, a little slower) |

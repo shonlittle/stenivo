@@ -305,15 +305,21 @@ export function NewMeetingPage() {
               ))}
             </select>
           </label>
-          <label className="block space-y-1.5">
-            <span className="text-sm font-medium">Participants</span>
-            <input
-              className={field}
-              value={participants}
-              onChange={(e) => setParticipants(e.target.value)}
-              placeholder="Optional, comma-separated"
-            />
-          </label>
+          <div>
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium">Participants</span>
+              <input
+                className={field}
+                value={participants}
+                onChange={(e) => setParticipants(e.target.value)}
+                placeholder="Optional, comma-separated"
+                aria-describedby="participants-hint"
+              />
+            </label>
+            <p id="participants-hint" className="mt-1 text-xs text-muted">
+              Helps the transcript spell their names right.
+            </p>
+          </div>
         </div>
 
         <div className="space-y-1.5" data-testid="template-choice">

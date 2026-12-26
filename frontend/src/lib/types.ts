@@ -545,6 +545,8 @@ export interface UserSettings {
   whisper_model: 'tiny' | 'base' | 'small' | 'medium' | 'large-v3'
   /** In-person meetings: label each voice (Speaker 1, Speaker 2, …). */
   voice_separation: boolean
+  /** Names and terms the speech model should know how to spell (M25). */
+  terms: string[]
   llm_provider: 'anthropic' | 'ollama' | 'fake'
   incremental_model: string
   final_model: string

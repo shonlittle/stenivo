@@ -101,6 +101,7 @@ class TranscriptionConfig:
     drain_timeout_seconds: float = 120.0
     # After an interim that took d seconds, the next waits about d * (1/share - 1).
     interim_share: float = 0.25
+    terms: tuple[str, ...] = ()  # names and terms, as spelling hints (M25)
 
 
 class TranscriptionService:
@@ -266,6 +267,7 @@ class TranscriptionService:
             prompt=prompt,
             interim=interim,
             word_timestamps=words,
+            terms=self._cfg.terms,
         )
 
     def _separates(self, source: AudioSource) -> bool:

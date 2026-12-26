@@ -27,6 +27,7 @@ from stenivo.audio.engine import (
 from stenivo.audio.sources import ArraySource, DeviceSource, Source
 from stenivo.config import Settings, ensure_data_dirs
 from stenivo.domain.enums import AudioSource, RecordingMode
+from stenivo.domain.terms import clean_terms
 from stenivo.transcription.base import (
     ModelNotReadyError,
     TranscriptEvent,
@@ -111,13 +112,18 @@ async def run(args: argparse.Namespace) -> int:
         elif isinstance(event, TranscriptionStatus):
             print(f"  status: {event.state} {event.message or ''}")
 
+    transcriber = WhisperTranscriber(manager)
+    wanted = clean_terms(str(args.terms).split(","))
+    terms = transcriber.fit_terms(wanted)
+    if wanted:
+        print(f"Using {len(terms)} of {len(wanted)} names and terms")
     service = TranscriptionService(
         "check",
         mode,
-        WhisperTranscriber(manager),
+        transcriber,
         store,
         publish,
-        TranscriptionConfig(language=str(args.language)),
+        TranscriptionConfig(language=str(args.language), terms=tuple(terms)),
     )
     await service.start()
     engine = CaptureEngine(sources, service.submit, pipeline_config(settings))
@@ -147,6 +153,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--system")
     parser.add_argument("--seconds", type=float, default=30.0)
     parser.add_argument("--language", default="en")
+    parser.add_argument("--terms", default="", help="names and terms to know, comma-separated")
     return asyncio.run(run(parser.parse_args(argv)))
 
 

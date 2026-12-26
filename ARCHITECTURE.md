@@ -85,6 +85,7 @@ src/stenivo/
     meeting.py transcript.py notes.py template.py session.py
     action_items.py due_dates.py   # M14: page models, deadline reader
     mcp_access.py         # M21: who may read what over MCP, finished statuses, client config
+    terms.py              # M25: clean, combine and fit names and terms
     speakers.py           # voice grouping: online clusters, window runs, end-of-meeting re-cluster
   audio/
     types.py              # Chunk, Utterance, Level/Status/Warning/Utterance events
@@ -262,7 +263,8 @@ class Transcriber(Protocol):  # batch: one utterance in, text out
     name: str
     is_local: bool
 
-    def transcribe(self, samples, *, language, prompt=None) -> TranscriptionResult: ...
+    def transcribe(self, samples, *, language, prompt=None, terms=()) -> TranscriptionResult: ...
+    def fit_terms(self, terms) -> list[str]: ...  # what the provider has room for
 ```
 
 `TranscriptionService` (one per meeting) receives `UtteranceEvent`s and
@@ -285,6 +287,16 @@ same service and events.
   final 1.5 s after speech ends (1.2 s of that is end-of-sentence detection;
   once a line has run 6 s a 0.5 s pause also ends it, so a quick
   back-and-forth does not run to the 45 s cap).
+- **Names and terms** (M25): `domain/terms.py` joins the meeting's participants
+  and `UserSettings.terms` (participants first; repeats and email addresses
+  dropped). `SessionController.choose_terms` fixes the words when a recording or
+  an import starts or continues, and warns when some don't fit. Whisper gets them
+  as faster-whisper `hotwords` on live and final lines. They share a 448-token
+  window with the previous text and the answer, so they get at most 160 tokens
+  and the previous text is cut to what is left. The words are only hints:
+  nothing is replaced afterwards. They are never logged (counts only), and the
+  list never goes to the AI provider; participants' names still go with the AI
+  requests that already used them.
 - **Voice separation** (in person, M9): `transcription/speakers.py` gives each
   final mic line a voiceprint (sherpa-onnx, CAM++), groups voices with the pure
   `domain/speakers.py`, splits a line where the voice changes (1 s windows +

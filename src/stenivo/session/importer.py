@@ -346,6 +346,8 @@ class ImportService:
         separator, notice = await self._sessions.make_separator(
             user, expected=job.expected_speakers
         )
+        terms, terms_notice = await self._sessions.choose_terms(job.meeting_id, user, transcriber)
+        notice = " ".join(filter(None, [notice, terms_notice])) or None
         await self._transcripts.mark_provider(
             job.meeting_id, name=transcriber.name, is_local=transcriber.is_local
         )
@@ -361,7 +363,7 @@ class ImportService:
             transcriber,
             self._transcripts,
             publish,
-            TranscriptionConfig(),
+            TranscriptionConfig(terms=terms),
             speakers=separator,
         )
         saved = await self._store.rewind(job)
