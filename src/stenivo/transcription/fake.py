@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from stenivo.audio.types import SAMPLE_RATE, Samples
 from stenivo.transcription.base import (
@@ -32,6 +32,7 @@ class FakeTranscriber:
         text_fn: Callable[[Samples], str] | None = None,
         latency_s: float = 0.0,
         failures: int = 0,
+        term_room: int | None = None,
     ) -> None:
         self._text_fn: Callable[[Samples], str] = text_fn or _describe
         self._latency = latency_s
@@ -39,6 +40,11 @@ class FakeTranscriber:
         self.failures_left = failures
         self.calls: list[tuple[int, str | None]] = []
         self.interim_flags: list[bool] = []
+        self.terms: list[tuple[str, ...]] = []  # per call
+        self._term_room = term_room
+
+    def fit_terms(self, terms: Sequence[str]) -> list[str]:
+        return list(terms[: self._term_room])
 
     def transcribe(
         self,
@@ -48,10 +54,12 @@ class FakeTranscriber:
         prompt: str | None = None,
         interim: bool = False,
         word_timestamps: bool = False,
+        terms: Sequence[str] = (),
     ) -> TranscriptionResult:
         with self._lock:
             self.calls.append((len(samples), prompt))
             self.interim_flags.append(interim)
+            self.terms.append(tuple(terms))
             if self.failures_left > 0:
                 self.failures_left -= 1
                 raise TranscriptionError("fake provider unavailable")

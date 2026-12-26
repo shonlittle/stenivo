@@ -73,6 +73,7 @@ uv run stenivo-soak --hours 3 --stt local    # soak test: memory, CPU, latency v
 uv run stenivo-audio-check --list            # input devices
 uv run stenivo-audio-check --mode virtual    # try capture: levels + utterance timings
 uv run stenivo-transcribe-check --prepare    # download Whisper once, then live transcription
+uv run stenivo-transcribe-check --terms "Quorvia, Aoife"   # the same, with names and terms as hints
 uv run stenivo-speakers-check                # voice separation accuracy on a synthetic conversation
 uv run stenivo-mcp                           # MCP server over stdio (what Claude Desktop/Code launch; read-only)
 uv run stenivo-soak --hours 1 --stt local --mode in_person   # soak with voice separation

@@ -88,6 +88,15 @@ describe('SettingsPage', () => {
     expect(await screen.findByText('Saved — applies to the next recording')).toBeInTheDocument()
   })
 
+  it('saves names and terms for the next recording', async () => {
+    const { calls } = mockApi(routes())
+    renderPage()
+    await userEvent.type(await screen.findByLabelText('Names and terms'), 'Quorvia{Enter}Zentrix')
+    await userEvent.tab()
+    expect(patches(calls)).toEqual([{ terms: ['Quorvia', 'Zentrix'] }])
+    expect(await screen.findByText('Saved — applies to the next recording')).toBeInTheDocument()
+  })
+
   it('sets when a meeting that seems over is stopped, or turns it off', async () => {
     const { calls } = mockApi(routes())
     renderPage()

@@ -7,6 +7,7 @@ provider (cloud, M3b) will sit behind the same service with its own adapter.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
@@ -64,14 +65,20 @@ class Transcriber(Protocol):
         prompt: str | None = None,
         interim: bool = False,
         word_timestamps: bool = False,
+        terms: Sequence[str] = (),
     ) -> TranscriptionResult:
         """Blocking; the service calls it on a worker thread, one call at a time.
 
         ``interim`` marks a live line that will be replaced by a final one, so
         a provider may trade accuracy for speed there. ``word_timestamps``
         asks for per-word times (used to split a line between speakers); a
-        provider without them may return segments only.
+        provider without them may return segments only. ``terms`` are names
+        and terms likely to be said, as spelling hints (M25).
         """
+        ...
+
+    def fit_terms(self, terms: Sequence[str]) -> list[str]:
+        """The terms this provider has room for, earlier ones first."""
         ...
 
 

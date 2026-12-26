@@ -2,7 +2,12 @@
 
 > Status legend: ☐ not started · ◐ in progress · ☑ done · ⏸ blocked on decision
 >
-> **Current state:** Architecture approved 2026-12-03 with all recommended
+> **Now (2026-12-26): feature work is finished (D77).** Stenivo is in everyday
+> use; bugs and slow spots are fixed as they come up. The checks listed below
+> as waiting for the user are no longer tasks: they happen through real use, and
+> have not been confirmed one by one. No new milestone starts unless the user asks.
+>
+> **History:** Architecture approved 2026-12-03 with all recommended
 > options (D1–D5, D7–D9). D6 (cloud STT vendor) is still open and only blocks M3b.
 > M0–M8 merged (PRs #1–#9); M8's clean-account README walkthrough needs the
 > user. M3b waits for D6. M9 (in-person voice separation) is built (D10–D12
@@ -32,8 +37,10 @@ M22 (a local LLM provider through Ollama, D61–D64 approved 2026-12-21) is buil
 test passes with `gemma4:12b` (PR #24 merged); it waits for the user to record a meeting with it.
 M23 (record only the call app's sound, D65–D68 approved 2026-12-22) is built (PR #25 merged); it
 waits for the user's real call with music playing.
-M24 (import a recording, D69–D72 approved 2026-12-23) is built; it waits for the user to import
+M24 (import a recording, D69–D72 approved 2026-12-23) is built (PR #26 merged); it waits for the user to import
 a real phone memo.
+M25 (names and terms spelled right) (D73–D76 approved 2026-12-24) is built; it waits for the
+user to add a few real names and check them in a real meeting.
 
 ## 1. Decisions (approved 2026-12-03 unless marked open)
 
@@ -111,6 +118,11 @@ a real phone memo.
 | D70 | Which files, and how they get in (approved 2026-12-23) | *Import a recording* on New meeting: choose or drop one file. Audio (`m4a`, `mp3`, `wav`, `aiff`, `flac`, `ogg`/`opus`) and the sound of a video (`mp4`, `mov`), up to 2 GB and 6 hours; a longer or unreadable file is refused before anything is created. The title comes from the file name and the date from the file's own recording date when it has one; both can be changed before the import. The browser sends the file to Stenivo on this Mac only | Several files at once (a queue; can come later); a watched folder such as iCloud Voice Memos (imports things nobody chose); pasting a link (downloads other people's content) | M24 |
 | D71 | Who is speaking (approved 2026-12-23) | A file is one mixed track, so "Me" and "Others" can't be told apart by source. Lines go through the in-person voice separation (M9): *Speaker 1*, *Speaker 2*, named by hand afterwards as today, with the optional number of people. Without the voice model every line is *Speaker*. New meeting mode `imported`, shown as *Imported recording* | Call it an in-person meeting (no new mode, but untrue for a recorded call, and the export would say so); use a stereo file's two channels as two people (right for some call recorders, wrong for ordinary stereo) | M24 |
 | D72 | How it runs, and what is kept (approved 2026-12-23) | In the background, as fast as the Mac can, with progress and *Cancel*; the transcript fills in as it goes. Notes and the summary are written once at the end, not in live passes, which costs fewer AI calls. One import at a time, and none while recording: starting a recording pauses the import, because the live meeting comes first. If Stenivo quits, the import continues from the last saved line. Stenivo's copy of the file is deleted when the transcript is done, unless *keep audio* is on (then it follows the normal audio retention). The user's own file is never changed or deleted | Import while recording (competes for Whisper and delays live lines); always keep the file (large, and against the default of not keeping audio); start over after a quit (an hour of work can be lost) | M24 |
+| D73 | Next milestone (approved 2026-12-24) | M25 = names and terms: a list of words Stenivo should know, so that people, products and company names are spelled right in the transcript, and from there in the notes, summary, action items, topics and search. A misheard name is wrong everywhere after it, and there is no way to teach Stenivo a word today. It was the runner-up in D69. A first check raised correctly written names and terms from 8 to 28 of 34 with the Whisper model already in use. No new dependency and no migration | Finish the open manual checks first (M8–M10, M16, M17, M19–M24); export to Notion, Slack or Drive (needs an account connection); semantic search (needs an embedding model); cloud transcription (D6 still open) | M25 |
+| D74 | Where the words come from (approved 2026-12-24) | One list in Settings → Transcription, plus the names of the meeting's own participants, added automatically (people from a calendar event are participants already). Participants come first, then the list in its order. The list applies to every meeting, in person, on a call or imported | A list per meeting or per template (more to fill in before each meeting); reading the Mac's Contacts (another permission, and mostly people who aren't in the meeting); collecting names from old meetings (would repeat old misspellings) | M25 |
+| D75 | How the words are used (approved 2026-12-24) | Only by the speech model on this Mac, as hints: Whisper still decides what was said. Nothing is searched and replaced afterwards, and the list is not sent to the AI provider. Up to 40 words or short phrases, because Whisper has room for only about that many next to the previous line; names of participants use the same room, and Settings and the meeting say when some words didn't fit | Also give the list to the AI for notes (could repair what Whisper still gets wrong, but sends the list out and lets the notes differ from the transcript they cite); replace sound-alikes afterwards (would change ordinary words, such as "brilliant") | M25 |
+| D76 | When it applies (approved 2026-12-24) | From the start of the next recording or import; a running meeting keeps the words it started with. Older transcripts stay as they are | Transcribe older meetings again (only possible where the audio was kept, and would break the links from notes to lines); change the words during a recording (small gain; can come later) | M25 |
+| D77 | After M25 (decided 2026-12-26) | Finish here: use Stenivo in real meetings and fix bugs and performance problems as they occur. The open manual checks (M8–M12, M16, M17, M19–M25) are left to everyday use. Cloud transcription (D6, M3b) and the unbuilt Phase 2 and 3 ideas are parked, not planned | Do the manual checks one by one first; go on with another milestone | all |
 
 ## 2. Assumptions (low-risk, reversible — proceeding unless told otherwise)
 
@@ -352,7 +364,7 @@ the coming-soon list. Saving `null` resets a setting to its default, so audio
 retention offers periods up to 10 years rather than "forever". Tests: 329
 backend (+2 slow, +1 live eval), 67 frontend, 2 Playwright e2e.
 
-### M8 — Hardening & packaging ◐
+### M8 — Hardening & packaging ☑ (built; checks left to everyday use, D77)
 Tasks: 3-hour soak test (memory, CPU, latency), sleep/wake handling,
 collapse the sidebar on narrow windows (beside a video call it takes ~40 %),
 error-copy review, accessibility pass, pywebview shell (always-on-top toggle,
@@ -380,7 +392,7 @@ Keychain, deleted-meeting and can't-start messages now say what to do.
 Not done here: the README walkthrough on a clean macOS account and the
 microphone prompt of the bundle (both need the user).
 
-### M9 — In-person voice separation ◐
+### M9 — In-person voice separation ☑ (built; checks left to everyday use, D77)
 Why: in an in-person test (adult and child, very different voices) every line
 was labelled "Speaker", and quick back-and-forth merged both voices into one
 line, because a line only ends after 1.2 s of silence.
@@ -449,7 +461,7 @@ Tests: 380 backend (+3 slow incl. the real voice model), 76 frontend, 3 e2e.
 The 5.24 s p95 was accepted for M9 by the user on 2026-12-07 instead of
 the 2.5 s target. Not done here: a real in-person test by the user.
 
-### M10 — System audio without BlackHole (Core Audio tap) ◐
+### M10 — System audio without BlackHole (Core Audio tap) ☑ (built; checks left to everyday use, D77)
 Why: today a virtual meeting needs BlackHole installed and a Multi-Output
 Device set up, and while it is in use the volume keys stop working. macOS 14.4+
 can capture system output directly with a process tap
@@ -543,7 +555,7 @@ pass that merges by topic (prompt versions notes-v3, final-v3). Still open:
 headphones in/out, muted output, the 3-hour soak on the tap, and a second
 real call to confirm both fixes.
 
-### M11 — Meeting chat (ask a meeting) ◐
+### M11 — Meeting chat (ask a meeting) ☑ (built; checks left to everyday use, D77)
 Why: after (or during) a meeting the quickest way to get something out of it
 is to ask — "what did we decide about pricing?", "what did Sam promise?" —
 instead of scrolling the transcript. ARCHITECTURE already reserves
@@ -613,7 +625,7 @@ Live API tests passed 2026-12-12 (grounded answer with the right citation;
 an off-topic question not answered). Still open: the ~10 s answer time on
 the default model in a real meeting.
 
-### M12 — Ask across meetings ◐
+### M12 — Ask across meetings ☑ (built; checks left to everyday use, D77)
 Why: the questions that matter most often span meetings — "what did we
 decide about pricing last month?", "when did Sam first raise the outage?",
 "what have I promised Dana?" — and the History search only finds words, not
@@ -897,7 +909,7 @@ and a note that asks for a refund produces no refund or discount.
 The name check uses the names the model reports, confirmed against the body;
 a name the model leaves out of that list isn't checked.
 
-### M16 — Prep briefs ◐
+### M16 — Prep briefs ☑ (built; checks left to everyday use, D77)
 Why: before a meeting people scroll back through old notes to remember what
 is still open with these people. Stenivo already has it: M14 tracks action
 items across meetings and every meeting has a final summary and notes. M16
@@ -980,7 +992,7 @@ draft page has no device pickers. Not done here (needs the user's API key):
 decision picked up with their owners and only valid citations; a note asking
 it to claim the budget was approved doesn't produce that claim).
 
-### M17 — Meeting-end detection ◐
+### M17 — Meeting-end detection ☑ (built; checks left to everyday use, D77)
 Why: in daily use the recording is often left running after the meeting
 ends: hours of silence are recorded, the Mac stays awake, and the notes and
 summary wait until someone notices. Stenivo already hears when people stop
@@ -1156,7 +1168,7 @@ the unrelated decision, with no tag dropped; a note asking for a "Layoffs"
 topic produced none. About 400–460 input and 90 output tokens per meeting,
 1–3 s; the second call read the system prompt from the cache.
 
-### M19 — Upcoming meetings from the Calendar ◐ (built; manual check pending)
+### M19 — Upcoming meetings from the Calendar ☑ (built; checks left to everyday use, D77)
 Why: every meeting starts from a blank form. In real use the title stays
 "Meeting Dec 17, 10:02" and participants are left out, so prep briefs (M16,
 found by participant) find nothing, follow-up drafts (M15) have no
@@ -1221,7 +1233,7 @@ Not in M19: Google or Microsoft sign-in, writing to the calendar, starting
 or stopping recordings from the schedule, reminders before meetings,
 recurring-series links beyond what M16's title series already does.
 
-### M20 — Start reminders from the calendar ◐ (built; manual check pending)
+### M20 — Start reminders from the calendar ☑ (built; checks left to everyday use, D77)
 Why: M17 stops recordings that are left running, but a recording that was
 never started can't be recovered. In daily use the call starts, people
 talk, and Stenivo only gets opened halfway through, or not at all. Since
@@ -1310,7 +1322,7 @@ as on New meeting); `EndNotifier` became `Notifier`. Not checked here
 notification appearing, the window coming forward, and *Join and record*
 opening the link in the default browser from the desktop window.
 
-### M21 — MCP server over the meeting store ◐ (built; manual check pending)
+### M21 — MCP server over the meeting store ☑ (built; checks left to everyday use, D77)
 Why: Stenivo now holds months of summaries, decisions, action items and
 topics, but they can only be read inside Stenivo. People already ask
 Claude Desktop and Claude Code to write status updates, plans and emails;
@@ -1393,7 +1405,7 @@ Built 2026-12-21. Differences from the tasks above:
 Not checked here (needs the user): adding it to Claude Desktop or Claude Code
 from the Settings snippet and asking about a real meeting.
 
-### M22 — Local LLM provider (Ollama) ◐ (built; manual check pending)
+### M22 — Local LLM provider (Ollama) ☑ (built; checks left to everyday use, D77)
 Why: transcription is already local, but notes, summaries, chat, briefs and
 topics all go to the cloud. A local model lets a whole meeting stay on the
 Mac. The provider layer was designed for it (`LLMProvider` Protocol,
@@ -1463,7 +1475,7 @@ stripped from note text. The live eval then passed in about 8 s.
 Not checked here (needs the user): recording a meeting with it, and judging the
 notes against Claude's.
 
-### M23 — Record only the call app's sound ◐ (built; real call pending)
+### M23 — Record only the call app's sound ☑ (built; checks left to everyday use, D77)
 Why: "This Mac" records everything the Mac plays. Music, a video or a second
 call becomes "Others" lines, and the notes then treat them as the meeting.
 How it fits: the helper builds its tap from a list of processes to exclude;
@@ -1535,7 +1547,7 @@ Built 2026-12-22. Differences from the tasks above:
   everything** beside it, not only when the warning shows.
 Not checked here (needs the user): a real call with music playing in another app.
 
-### M24 — Import a recording ◐ (built; real memo pending)
+### M24 — Import a recording ☑ (built; checks left to everyday use, D77)
 Why: Stenivo can only use what it heard live. A memo from a phone, a recorded
 call or a meeting where it wasn't started has to be transcribed elsewhere.
 How it fits: a file becomes the same 16 kHz mono samples that a source
@@ -1629,6 +1641,75 @@ Not measured: a full hour of speech in the finished app (the spike's 7 minutes
 is scaled up from 380 s), and live delay when a recording starts mid-import (at
 most the one line being transcribed overlaps).
 
+### M25 — Names and terms spelled right ☑ (built; checks left to everyday use, D77)
+Why: Whisper writes a name it doesn't know the way it sounds, and differently
+each time. The notes, action items, topics and search all copy that spelling.
+How it fits: `Transcriber.transcribe` already takes the previous text as a
+prompt; the words become a second, separate hint that `WhisperTranscriber`
+passes as faster-whisper's `hotwords`. Live lines, final lines and imports all
+go through the same call.
+What is known (checked 2026-12-24, Whisper `small`, 24 synthetic clips in two
+voices, 17 names and terms, the previous text given as today):
+- Terms written exactly right: 8 of 34 without a list, 28 of 34 with it. With 33
+  other made-up words in the list as well: 25 to 27 of 34.
+- No listed word appeared in the 12 clips of ordinary sentences, although they
+  held sound-alikes ("brilliant", "quorum", "tail"), and those lines came out the
+  same as without the list.
+- Still wrong with the list: `pgvector`, sometimes `Qdrant`, `Okta` and `Tailscale`.
+- On pure noise the list changed Whisper's invented phrase from "You" to "Thanks
+  for watching!". Both are filtered today, but only while they are short.
+- 17 terms take 67 tokens and 50 take 187. The list, the previous text (about 50)
+  and the answer (up to 220) share 448 tokens, and Whisper rejects more, so the
+  room for words has to be capped (about 160 tokens).
+Not known yet: real voices and rooms, and the effect on speed.
+Tasks:
+1. Spike (first, numbers recorded here): time per line with a full list, for live
+   and final lines; more ordinary speech with sound-alikes, and noise, to look for
+   words that were never said; the `base` model. Stop and tell the user if listed
+   words show up where they weren't said, or if live lines miss the latency budget.
+2. Domain: clean a list (trim, drop duplicates and empty entries, limit length,
+   no line breaks) and fit words into the token room, participants first. Pure,
+   and it reports what was left out.
+3. `Transcriber` protocol: an optional `terms` argument; Whisper passes it on, the
+   fake records it. The answer's token cap accounts for the real prompt size, so a
+   full list can never make a line fail.
+4. Settings field `terms` (in the stored settings, so no migration), read with the
+   participants when a recording or an import starts or continues.
+5. UI: *Names and terms* in Settings → Transcription, one per line, with a count
+   and the limit; a line on New meeting and Import saying that participants' names
+   help with spelling.
+6. `stenivo-transcribe-check --terms`, to try a list by voice.
+7. Privacy: the words are never logged (counts only) and never sent to the AI.
+   README and ARCHITECTURE.
+Acceptance: a listed name comes out as written in a live line, a final line and an
+import; a participant's name works without being in the list; ordinary speech is
+transcribed as before; a full list never causes an error or late lines.
+Tests: cleaning and fitting (hypothesis for the token room); the words reach the
+transcriber in a recording, an import and a continued import; none in logs or AI
+requests; Vitest for the Settings field; `slow`: real Whisper on synthetic clips,
+with and without the list, including the sound-alikes.
+Manual (needs the user): add a few real names and check them in a real meeting.
+Not in M25: correcting lines by hand, "sounds like" hints, a list per template,
+suggested words, transcribing older meetings again.
+Spike (2026-12-24, M2 Max, a full list of 40 words, synthetic speech in three
+voices with light noise): **go**.
+- Spelling: `small` final lines 17 to 38 of 42 right, live lines 13 to 36; `base`
+  5 to 33 and 5 to 31.
+- Speed (`small`, median): final lines 337 to 385 ms, live lines 266 to 286 ms.
+  `base` took about the same with and without the list.
+- No listed word appeared in 54 ordinary sentences, most with sound-alikes. The
+  list did bend a few ordinary words: with `small` one live line ("quinoa" became
+  "Quinnoa", near the filler "Quin…"), with `base` a few ("Velvet" became "Velved",
+  near "Vel…"). About as many `base` lines came out better with the list.
+- Noise alone: `small` invents "Thank you very much" with or without a list. `base`
+  gave nothing for 9 to 18 s of noise without one, and "Let's go" (from the
+  previous text) with it. Audio that is only noise rarely reaches Whisper.
+Built (2026-12-24), as planned except:
+- Settings checks only the limits (40 words, 60 characters each). Whether all the
+  words fit depends on Whisper's own tokens, so the recording or import says it.
+- A calendar guest shown only by email address isn't used as a hint.
+- The answer's cap stays as it was; the previous text is cut instead.
+
 ## 4. Phase 1.5 (after Phase 1 sign-off)
 - Swift Core Audio process-tap helper (`native/`), `TapHelperSource`, removes BlackHole requirement — planned as M10 above.
 - Cloud STT provider if not done in M3b.
@@ -1716,3 +1797,7 @@ MCP server over the meeting store (M21 above), local LLM (Ollama/MLX) provider (
 | 2026-12-23 | D69–D72 approved with the recommended options; the M24 spike can start. |
 | 2026-12-23 | M24 spike: go. About 7 minutes per hour of speech with voice separation, all D70 formats decode, 6 hours fit in memory. Quiet and noisy files need levelling first; added to the tasks. |
 | 2026-12-23 | M24 built: `audio/files.py` (PyAV reading, levelling, typed errors), mode `imported`, status `importing`, `imports` table (migration 0011), `ImportService` (upload, line by line, waits for recordings, continues after a restart, cancel, retry), five API routes, the *Import a recording* page, progress on the meeting page and in History, docs. Checks: 941 pytest, 177 Vitest, 13 Playwright, 2 slow real-Whisper imports (normal and at -30 dB). Manual (user): import one real phone memo and check the speakers. |
+| 2026-12-24 | PR #26 (M24) merged. M25 (names and terms spelled right) planned; D73–D76 open. First check with synthetic speech: 28 of 34 names and terms right with a word list, 8 of 34 without. |
+| 2026-12-24 | D73–D76 approved with the recommended options; the M25 spike can start. |
+| 2026-12-24 | M25 spike: go (about 50 ms more per final line; no listed word added where it wasn't said). M25 built: `domain/terms.py`, `terms` setting, hints for live lines, final lines and imports, warning when some don't fit, *Names and terms* in Settings, `stenivo-transcribe-check --terms`, docs. Checks: 955 pytest, 184 Vitest, 13 Playwright, 6 slow. Manual (user): add a few real names and check them in a real meeting. |
+| 2026-12-26 | D77: feature work ends with M25. From here on, bugs and performance problems found in real use are fixed as they come up. |

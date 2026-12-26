@@ -43,6 +43,15 @@ class SessionStore:
             raise NotFoundError("This meeting no longer exists. It may have been deleted.")
         return MeetingStatus(row[0]), row[1], row[2]
 
+    async def participant_names(self, meeting_id: str) -> list[str]:
+        async with self._db.session() as session:
+            names = await session.scalars(
+                select(m.Participant.display_name)
+                .where(m.Participant.meeting_id == meeting_id)
+                .order_by(m.Participant.position, m.Participant.id)
+            )
+            return list(names)
+
     async def transition(self, meeting_id: str, action: Action, **fields: object) -> MeetingStatus:
         """Apply ``action`` if allowed from the current status; returns the new status."""
         current, _, _ = await self.status(meeting_id)

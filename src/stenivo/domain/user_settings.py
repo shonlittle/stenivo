@@ -13,6 +13,8 @@ from urllib.parse import urlsplit
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
+from stenivo.domain.terms import checked_terms
+
 ModelId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9.\-]{1,99}$")]
 # Ollama names look like "llama3.2", "qwen3:8b" or "hf.co/org/repo:Q4_K_M"; empty = not chosen.
 LocalModelId = Annotated[
@@ -83,6 +85,8 @@ class UserSettings(BaseModel):
     stt_provider: Literal["local", "cloud", "fake"] = "local"
     whisper_model: Literal["tiny", "base", "small", "medium", "large-v3"] = "small"
     voice_separation: bool = True  # in-person meetings: Speaker 1, Speaker 2, …
+    # Names and terms (M25): spelling hints for the local speech model only
+    terms: Annotated[list[str], AfterValidator(checked_terms)] = []
     # AI notes
     llm_provider: Literal["anthropic", "ollama", "fake"] = "anthropic"
     incremental_model: ModelId = "claude-opus-5-5"

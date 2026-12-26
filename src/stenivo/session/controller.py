@@ -20,7 +20,7 @@ import contextlib
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -64,6 +64,7 @@ from stenivo.domain.session import (
     TranscriptionView,
     allowed_actions,
 )
+from stenivo.domain.terms import meeting_terms
 from stenivo.domain.user_settings import AudioApp, UserSettings
 from stenivo.llm.base import ProviderError
 from stenivo.notes.finalize import Finalizer
@@ -310,6 +311,10 @@ class SessionController:
             if voice_warning and AudioSource.MIC in live_sources:
                 live_sources[AudioSource.MIC].warnings["voices"] = voice_warning
 
+            terms, terms_warning = await self.choose_terms(meeting_id, user, transcriber)
+            if terms_warning:
+                next(iter(live_sources.values())).warnings["terms"] = terms_warning
+
             async def publish(event: TranscriptEvent) -> None:
                 self._on_transcript_event(meeting_id, event)
 
@@ -319,7 +324,7 @@ class SessionController:
                 transcriber,
                 self._transcripts,
                 publish,
-                self._transcription_config or TranscriptionConfig(),
+                replace(self._transcription_config or TranscriptionConfig(), terms=terms),
                 speakers=separator,
             )
 
@@ -800,6 +805,24 @@ class SessionController:
         if kind is AudioSource.SYSTEM and device_name == THIS_MAC:
             return TapHelperSource(self._env.tap_helper)
         return DeviceSource(self._backend, kind, device_name)
+
+    async def choose_terms(
+        self, meeting_id: str, user: UserSettings, transcriber: Transcriber
+    ) -> tuple[tuple[str, ...], str | None]:
+        """Names and terms for a meeting (M25); a warning when some don't fit."""
+        wanted = meeting_terms(await self._store.participant_names(meeting_id), user.terms)
+        terms = await asyncio.to_thread(transcriber.fit_terms, wanted) if wanted else []
+        left_out = len(wanted) - len(terms)
+        logger.info(  # counts only: these are people's names
+            "Names and terms chosen",
+            extra={"meeting_id": meeting_id, "used": len(terms), "left_out": left_out},
+        )
+        if not left_out:
+            return tuple(terms), None
+        return tuple(terms), (
+            f"{left_out} of {len(wanted)} names and terms didn't fit, so they may be "
+            "misspelled. Participants come first, then the list in Settings > Transcription."
+        )
 
     async def make_transcriber(self, user: UserSettings) -> Transcriber:
         if self._transcriber_factory is not None:
