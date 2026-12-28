@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 
 TITLE = "Stenivo"
 MAX_TITLE = 80
+# The window belongs to a Python process, so the Dock would show Python's icon.
+ICON = Path(__file__).resolve().parents[2] / "packaging" / "macos" / "Stenivo.icns"
 
 
 class WindowApi:
@@ -157,6 +159,7 @@ def run(argv: list[str] | None = None) -> None:
             (window, results) if args.smoke_test else None,
             private_mode=False,
             storage_path=str(storage),
+            icon=str(ICON) if ICON.is_file() else None,
         )
     finally:
         server.should_exit = True

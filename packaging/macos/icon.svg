@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Speech (the bars) becoming notes (the lines). Tile on Apple's 824/1024 grid;
+       macOS adds the shadow.
+       After a change run scripts/build-icon.sh and match frontend/public/favicon.svg. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6480ff"/>
+      <stop offset="1" stop-color="#2b45b8"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".38"/>
+      <stop offset=".5" stop-color="#fff" stop-opacity=".04"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile)"/>
+  <rect x="104" y="104" width="816" height="816" rx="182" fill="none" stroke="url(#edge)" stroke-width="8"/>
+  <g transform="translate(512 512) scale(1.1) translate(-512 -512)" stroke="#fff" stroke-width="58" stroke-linecap="round">
+    <line x1="262" y1="457" x2="262" y2="567"/>
+    <line x1="362" y1="362" x2="362" y2="662"/>
+    <line x1="462" y1="417" x2="462" y2="607"/>
+    <line x1="576" y1="392" x2="762" y2="392"/>
+    <line x1="576" y1="512" x2="762" y2="512"/>
+    <line x1="576" y1="632" x2="680" y2="632"/>
+  </g>
+</svg>
