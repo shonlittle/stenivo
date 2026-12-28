@@ -67,6 +67,7 @@ scripts/dev.sh            # backend (--reload) + Vite on http://127.0.0.1:5173
 scripts/start.sh          # build UI if stale, serve everything on :8765
 uv run stenivo-app        # desktop window (pywebview); --smoke-test opens, checks, closes
 scripts/build-macos-app.sh   # dist/Stenivo.app for this checkout (Info.plist, ad-hoc signed)
+scripts/build-icon.sh     # packaging/macos/icon.svg → Stenivo.icns, after changing the drawing (needs Chrome)
 scripts/build-tap.sh      # native/stenivo-tap: call audio without BlackHole (Swift, macOS 14.4+)
 swift test --package-path native/stenivo-tap   # which processes belong to an app; when to warn
 uv run stenivo-soak --hours 3 --stt local    # soak test: memory, CPU, latency vs budgets

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build dist/Stenivo.app: a double-clickable app that runs this checkout.
 #
-# The bundle holds the Info.plist (name, microphone usage text) and a small
-# launcher; the code, virtual environment and data stay where they are, so
+# The bundle holds the Info.plist (name, microphone usage text), the icon and a
+# small launcher; the code, virtual environment and data stay where they are, so
 # rebuild the app after pulling changes to the UI. Not for distribution: it
 # is ad-hoc signed and points at this folder.
 set -euo pipefail
@@ -18,6 +18,7 @@ app="dist/Stenivo.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 sed "s/@VERSION@/${version}/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
+cp packaging/macos/Stenivo.icns "$app/Contents/Resources/Stenivo.icns"
 
 # The system-audio helper ships inside the bundle; macOS asks for "System
 # Audio Recording" on behalf of Stenivo.app, which starts it.
